@@ -4,7 +4,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = E.esc;
-  const KEY = "laser-editor:v2", KEY_FAV = "laser-editor:favoritas", KEY_TPL = "laser-editor:plantillas";
+  const KEY = "laser-editor:v2", KEY_FAV = "laser-editor:favoritas", KEY_TPL = "laser-editor:plantillas", KEY_BARRIDO = "laser-editor:barrido";
   const imgSrc = new Map(); // imágenes originales (solo en esta sesión) para re-vectorizar
 
   const ed = {
@@ -403,7 +403,7 @@
   }
   function panelPlancha() {
     const box = $("#editar .contenido");
-    const c = { copias: 1, sep: 2, margen: 5, giro: 90, llenar: false, ...(ed.doc.plancha || {}) };
+    const c = { copias: 1, sep: 2, margen: 5, giro: 90, llenar: false, barrido: localStorage.getItem(KEY_BARRIDO) || "h", ...(ed.doc.plancha || {}) };
     ed.doc.plancha = c;
     box.innerHTML = `<h3>Plancha</h3>
       <div class="dos">${num("m-w", "Ancho (mm)", ed.doc.mesa.w, 10)}${num("m-h", "Alto (mm)", ed.doc.mesa.h, 10)}</div>
@@ -411,6 +411,7 @@
         <label class="campo check abajo"><input id="n-llenar" type="checkbox" ${c.llenar ? "checked" : ""}><span>Llenar la plancha</span></label></div>
       <div class="dos">${num("n-sep", "Separación (mm)", c.sep, 0.5, 'min="0"')}${num("n-margen", "Margen (mm)", c.margen, 1, 'min="0"')}</div>
       ${sel("n-giro", "Girar piezas", [["90", "Cada 90°"], ["45", "Cada 45°"], ["0", "No girar (respetar la veta)"]], String(c.giro))}
+      ${sel("n-barrido", "El cabezal graba", [["h", "De izquierda a derecha"], ["v", "De arriba a abajo"]], c.barrido === "v" ? "v" : "h")}
       <div id="resultado"></div>`;
     const set = (k, v) => { ed.doc.plancha[k] = v; commitSoon(); recalcular(); };
     $("#m-w").addEventListener("input", (e) => { ed.doc.mesa.w = +e.target.value || 600; commitSoon(); recalcular(400); });
@@ -420,8 +421,10 @@
     $("#n-sep").addEventListener("input", (e) => set("sep", Math.max(0, +e.target.value || 0)));
     $("#n-margen").addEventListener("input", (e) => set("margen", Math.max(0, +e.target.value || 0)));
     $("#n-giro").addEventListener("change", (e) => set("giro", +e.target.value));
+    $("#n-barrido").addEventListener("change", (e) => { localStorage.setItem(KEY_BARRIDO, e.target.value); set("barrido", e.target.value); });
     if (ed.nest) resultadoPlancha(); else recalcular(0);
   }
+  const minutos = (seg) => { const m = Math.round(seg / 60); return m < 1 ? "menos de 1 min" : m < 60 ? `~${m} min` : `~${Math.floor(m / 60)} h ${m % 60} min`; };
   function resultadoPlancha() {
     const r = $("#resultado");
     if (!r || !ed.nest) return;
@@ -433,7 +436,7 @@
     for (const g of n.grupos) g.hojas.forEach((hh, i) => {
       h += `<li><i class="sw" style="background:${R.MATERIALS[g.material].fill}"></i>
         <div><b>${esc(R.MATERIALS[g.material].label)}${g.hojas.length > 1 ? ` · ${i + 1}/${g.hojas.length}` : ""}</b>
-        <small>${hh.items.length} pieza${hh.items.length === 1 ? "" : "s"} · ocupa ${Math.ceil(hh.ext.w)} × ${Math.ceil(hh.ext.h)} mm · ${pct(hh.ext.uso)}</small></div>
+        <small>${hh.items.length} pieza${hh.items.length === 1 ? "" : "s"} · ocupa ${Math.ceil(hh.ext.w)} × ${Math.ceil(hh.ext.h)} mm · ${pct(hh.ext.uso)}${hh.ext.grabado ? ` · graba ${minutos(hh.ext.grabado)}` : ""}</small></div>
         <button data-g="${esc(g.material)}" data-i="${i}" data-f="svg">SVG</button><button data-g="${esc(g.material)}" data-i="${i}" data-f="dxf">DXF</button></li>`;
     });
     h += `</ul>`;

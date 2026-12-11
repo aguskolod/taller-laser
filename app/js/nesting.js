@@ -120,6 +120,29 @@
    */
   // Prueba varios órdenes de colocación y se queda con el que mejor aprovecha la plancha.
   N.acomodar = (parts, opts) => {
+    if (opts.barrido === "v") {
+      // Marco girado: el barrido vertical pasa a ser horizontal. Se acomoda ahí y se vuelve a la plancha real.
+      const prox = parts.map((p) => ({ ...p, id: p.id + "|v", orig: p, cut: rotar(p.cut, 90), engrave: rotar(p.engrave, 90), linea: rotar(p.linea, 90) }));
+      const r = N.acomodar(prox, { ...opts, W: opts.H, H: opts.W, barrido: "h" });
+      for (const h of r.hojas) {
+        for (const it of h.items) { const tx = it.tx; it.part = it.part.orig; it.tx = it.ty; it.ty = opts.H - tx; }
+        medir(h, opts.W, opts.H, true);
+      }
+      r.noEntran = r.noEntran.map((p) => p.orig || p);
+      return r;
+    }
+    // Primero el material: se prueba con y sin la regla del grabado y gana el que entra más;
+    // si entran igual, el que graba más rápido.
+    if (opts.barrido === "libre" || !parts.some((p) => p.engrave.length)) return acomodarModo(parts, { ...opts, optGrabado: false });
+    const sinG = acomodarModo(parts, { ...opts, optGrabado: false });
+    const conG = acomodarModo(parts, { ...opts, optGrabado: true, piso: sinG.copias || 0 });
+    const clave = (r) => [-(r.copias || 0), r.noEntran.length, r.hojas.length, r.hojas.reduce((s, h) => s + h.ext.grabado, 0)];
+    const A = clave(conG), B = clave(sinG);
+    for (let i = 0; i < A.length; i++) if (A[i] !== B[i]) return A[i] < B[i] ? conG : sinG;
+    return conG;
+  };
+
+  function acomodarModo(parts, opts) {
     const bb = (p) => G.bbox(p.cut);
     const ordenes = [
       (a, b) => { const A = bb(a), B = bb(b); return B.w * B.h - A.w * A.h; },
@@ -140,13 +163,23 @@
         const orden = [...parts].sort(o);
         const prueba = (k) => acomodar1(expandir(orden, k), { ...opts, unaHoja: true }, cache);
         let lo = 0, hi = tope, r0 = null;
-        if (best) { const r = prueba(best.copias + 1); if (r.noEntran.length) continue; lo = best.copias + 1; r0 = r; }
+        if (opts.piso) {
+          // ya se sabe cuántos entran sin la regla del grabado: alcanza con ver si llega (o pasa) a esa cantidad
+          const r = prueba(opts.piso);
+          if (r.noEntran.length) continue;
+          lo = opts.piso; r0 = r;
+          const r1 = prueba(opts.piso + 1);
+          if (r1.noEntran.length) hi = lo; else { lo = opts.piso + 1; r0 = r1; }
+        }
+        if (best && !opts.piso) { const r = prueba(best.copias); if (r.noEntran.length) continue; lo = best.copias; r0 = r; }
         while (lo < hi) {
           const mid = Math.ceil((lo + hi) / 2);
           const r = prueba(mid);
           if (r.noEntran.length) hi = mid - 1; else { lo = mid; r0 = r; }
         }
-        if (lo > 0 && (!best || lo > best.copias)) best = { ...(r0 || prueba(lo)), copias: lo };
+        const rr = lo > 0 ? r0 || prueba(lo) : null;
+        const tg = rr ? rr.hojas.reduce((s, h) => s + h.ext.grabado, 0) : 0;
+        if (lo > 0 && (!best || lo > best.copias || (lo === best.copias && tg < best.tg))) best = { ...rr, copias: lo, tg };
       }
       return best || { hojas: [], noEntran: [...parts], copias: 0 };
     }
@@ -154,11 +187,12 @@
     for (const o of ordenes) {
       const r = acomodar1(expandir([...parts].sort(o), k), opts, cache);
       const ult = r.hojas[r.hojas.length - 1];
-      const score = r.noEntran.length * 1e9 + r.hojas.length * 1e6 + (ult ? ult.ext.h * ult.ext.w * 1e-3 : 0);
+      const tg = r.hojas.reduce((s, h) => s + h.ext.grabado, 0);
+      const score = r.noEntran.length * 1e12 + r.hojas.length * 1e9 + (opts.optGrabado ? tg * 10 : 0) + (ult ? ult.ext.h * ult.ext.w * 1e-3 : 0);
       if (!best || score < best.score) best = { ...r, copias: k, score };
     }
     return best;
-  };
+  }
 
   function acomodar1(orden, opts, masks) {
     const { W, H, sep = 2, margen = 5, giro = 90 } = opts;
@@ -167,10 +201,17 @@
     const angs = giro === 0 ? [0] : giro === 45 ? [0, 45, 90, 135, 180, 225, 270, 315] : [0, 90, 180, 270];
     // máscaras por pieza y giro (se reusan en las copias y entre intentos)
     const maskOf = (p) => {
-      if (masks.has(p.id)) return masks.get(p.id);
+      if (masks.has(p.id + (opts.optGrabado ? "|g" : ""))) return masks.get(p.id + (opts.optGrabado ? "|g" : ""));
       const vs = [];
       const seen = new Set();
-      for (const a of angs) {
+      let angP = angs;
+      if (opts.optGrabado && p.engrave.length) {
+        // menos pasadas = grabado lo más bajo posible (el cabezal barre en horizontal en este marco)
+        const altos = angs.map((a) => G.bbox(rotar(p.engrave, a)).h);
+        const min = Math.min(...altos);
+        angP = angs.filter((a, i) => altos[i] <= min * 1.05 + 0.5);
+      }
+      for (const a of angP) {
         const P = rotar(p.cut, a);
         const Q = G.offset(P, d, "round");
         const m = rasterize(Q, res);
@@ -179,7 +220,7 @@
         seen.add(key);
         vs.push({ a, m, qb: m.bb });
       }
-      masks.set(p.id, vs);
+      masks.set(p.id + (opts.optGrabado ? "|g" : ""), vs);
       return vs;
     };
     const hojas = [];
@@ -218,19 +259,42 @@
       return false;
     };
 
+    if (opts.optGrabado) orden = [...orden.filter((p) => p.engrave.length), ...orden.filter((p) => !p.engrave.length)];
     if (opts.unaHoja) {
       nueva();
       for (const p of orden) if (!ubicar(p, true)) { noEntran.push(p); break; }
     } else {
       for (const p of orden) ubicar(p);
     }
-    for (const h of hojas) {
-      const geo = h.items.flatMap((it) => N.ubicada(it).cut);
-      const bb = G.bbox(geo);
-      const area = h.items.reduce((s, it) => s + it.part.area, 0);
-      h.ext = { w: bb.x1, h: bb.y1, area, uso: area / (W * H) };
-    }
+    for (const h of hojas) medir(h, W, H);
     return { hojas, noEntran };
+  }
+
+  // Tiempo de grabado aproximado: el cabezal barre en horizontal; en cada línea recorre desde el primer
+  // hasta el último grabado de esa altura (más el sobrerrecorrido para frenar y volver).
+  N.GRABADO = { velocidad: 300, paso: 0.1, sobre: 6, porLinea: 0.02 };
+  N.tiempoGrabado = (items, vertical = false) => {
+    const cajas = [];
+    for (const it of items) for (const e of N.ubicada(it).engrave) {
+      const b = G.bbox([e]);
+      cajas.push(vertical ? [b.y, b.y1, b.x, b.x1] : [b.x, b.x1, b.y, b.y1]);
+    }
+    if (!cajas.length) return 0;
+    const g = N.GRABADO, dy = 0.5;
+    const y0 = Math.min(...cajas.map((c) => c[2])), y1 = Math.max(...cajas.map((c) => c[3]));
+    let t = 0;
+    for (let y = y0 + dy / 2; y < y1; y += dy) {
+      let a = Infinity, b = -Infinity;
+      for (const c of cajas) if (c[2] <= y && y <= c[3]) { if (c[0] < a) a = c[0]; if (c[1] > b) b = c[1]; }
+      if (b > a) t += (dy / g.paso) * ((b - a + 2 * g.sobre) / g.velocidad + g.porLinea);
+    }
+    return t;
+  };
+  function medir(h, W, H, vertical = false) {
+    const geo = h.items.flatMap((it) => N.ubicada(it).cut);
+    const bb = G.bbox(geo);
+    const area = h.items.reduce((s, it) => s + it.part.area, 0);
+    h.ext = { w: bb.x1, h: bb.y1, area, uso: area / (W * H), grabado: N.tiempoGrabado(h.items, vertical) };
   }
 
   /** Geometría de una pieza ya ubicada en la plancha. */
@@ -247,7 +311,7 @@
 
   /** Acomoda todo el diseño: una o más planchas por material. */
   N.todo = (doc) => {
-    const cfg = { copias: 1, sep: 2, margen: 5, giro: 90, llenar: false, ...(doc.plancha || {}) };
+    const cfg = { copias: 1, sep: 2, margen: 5, giro: 90, llenar: false, barrido: "h", ...(doc.plancha || {}) };
     const parts = N.partes(doc);
     const mats = [...new Set(parts.map((p) => p.material))];
     const W = doc.mesa.w, H = doc.mesa.h;
