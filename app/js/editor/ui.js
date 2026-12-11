@@ -1,0 +1,658 @@
+// Paneles del editor: agregar (plantillas, formas, texto, imagen, mis formas), propiedades, capas, historial y descargas.
+(function () {
+  const pct = (u) => (u > 0 && u < 0.01 ? "<1%" : Math.round(u * 100) + "%");
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = E.esc;
+  const KEY = "laser-editor:v2", KEY_FAV = "laser-editor:favoritas", KEY_TPL = "laser-editor:plantillas";
+  const imgSrc = new Map(); // imágenes originales (solo en esta sesión) para re-vectorizar
+
+  const ed = {
+    doc: null, sel: [], vista: "diseno", capaActiva: null, guias: null, hist: [], fut: [],
+    selected() { return this.sel.map((id) => this.doc.els.find((e) => e.id === id)).filter(Boolean); },
+    select(ids) { this.sel = ids; if (ids.length) this.capaActiva = this.selected()[0].capa; panelEditar(); panelCapas(); CANVAS.drawOverlay(); },
+    toggleSel(ids) { const fuera = ids.every((i) => this.sel.includes(i)); this.select(fuera ? this.sel.filter((x) => !ids.includes(x)) : [...new Set([...this.sel, ...ids])]); },
+    // Un clic agarra el grupo entero; con Alt (o doble clic) un solo elemento
+    grupoDe(id, solo = false) { const el = this.doc.els.find((e) => e.id === id); if (!el || !el.grupo || solo) return [id]; return this.doc.els.filter((e) => e.grupo === el.grupo).map((e) => e.id); },
+    changed({ live = false, commit = false, panels = false } = {}) {
+      this.nest = null;
+      schedule();
+      if (live) syncInputs();
+      if (panels) { panelEditar(); panelCapas(); }
+      if (commit) commitSoon(0);
+    },
+    editarTexto(id) { this.select([id]); const t = $("#p-texto"); if (t) { if (matchMedia("(max-width: 900px)").matches) openSheet("editar"); t.focus(); t.select(); } },
+  };
+
+  // ---------- Render diferido ----------
+  let raf = 0;
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; CANVAS.render(); }); };
+
+  // ---------- Historial y guardado ----------
+  let commitTimer = 0;
+  const snapshot = () => JSON.stringify(ed.doc);
+  function commitSoon(ms = 350) {
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(() => {
+      const s = snapshot();
+      if (ed.hist[ed.hist.length - 1] !== s) { ed.hist.push(s); if (ed.hist.length > 120) ed.hist.shift(); ed.fut = []; }
+      try { localStorage.setItem(KEY, s); } catch (e) { console.warn("No se pudo guardar", e); }
+      panelCapas(); botonesHistorial();
+    }, ms);
+  }
+  function deshacer() {
+    if (ed.hist.length < 2) return;
+    ed.fut.push(ed.hist.pop());
+    cargar(JSON.parse(ed.hist[ed.hist.length - 1]), { historial: false });
+  }
+  function rehacer() {
+    if (!ed.fut.length) return;
+    const s = ed.fut.pop(); ed.hist.push(s);
+    cargar(JSON.parse(s), { historial: false });
+  }
+  const botonesHistorial = () => { $("#undo").disabled = ed.hist.length < 2; $("#redo").disabled = !ed.fut.length; };
+
+  function cargar(doc, { historial = true, ajustar = false } = {}) {
+    ed.doc = doc;
+    ed.nest = null;
+    if (ed.vista === "plancha") { panelEditar(); }
+    ed.sel = ed.sel.filter((id) => doc.els.some((e) => e.id === id));
+    if (!doc.capas.some((c) => c.id === ed.capaActiva)) ed.capaActiva = doc.capas[doc.capas.length - 1].id;
+    $("#nombre").value = doc.nombre;
+    CANVAS.render();
+    if (ajustar) CANVAS.fit();
+    panelEditar(); panelCapas();
+    if (historial) commitSoon(0); else { localStorage.setItem(KEY, snapshot()); botonesHistorial(); }
+  }
+
+  // ---------- Miniaturas ----------
+  const thumb = (polys, cls = "") => {
+    const b = G.bbox(polys), pad = Math.max(b.w, b.h) * 0.08;
+    return `<svg class="thumb ${cls}" viewBox="${b.x - pad} ${b.y - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}"><path d="${G.toPathD(polys)}" fill-rule="evenodd"/></svg>`;
+  };
+  const docThumb = (doc) => {
+    const ps = M.piezas(doc).filter((p) => !p.vacia);
+    const b = G.bbox(ps.flatMap((p) => p.cut.length ? p.cut : p.engrave)), pad = Math.max(b.w, b.h) * 0.06;
+    let s = `<svg class="thumb" viewBox="${b.x - pad} ${b.y - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}">`;
+    for (const p of ps) {
+      const m = R.MATERIALS[p.material];
+      if (p.cut.length) s += `<path d="${G.toPathD(p.cut)}" fill="${m.fill}" stroke="${m.edge}" stroke-width="0.5" fill-rule="evenodd"/>`;
+      if (p.engrave.length) s += `<path d="${G.toPathD(p.engrave)}" fill="${m.engrave}" fill-rule="evenodd"/>`;
+    }
+    return s + `</svg>`;
+  };
+
+  // ---------- Agregar ----------
+  const centroVista = () => {
+    const svg = $("#stage"), vb = svg.viewBox.baseVal;
+    return [Math.round(vb.x + vb.width / 2), Math.round(vb.y + vb.height / 2)];
+  };
+  function agregar(els) {
+    const [cx, cy] = centroVista();
+    const b = G.bbox(els.map((e) => [[e.x, e.y]]));
+    for (const e of els) { e.x += cx - (b.x + b.w / 2); e.y += cy - (b.y + b.h / 2); ed.doc.els.push(e); }
+    ed.select(els.map((e) => e.id));
+    ed.changed({ commit: true });
+    if (matchMedia("(max-width: 900px)").matches) openSheet(null);
+  }
+
+  function panelAgregar(tab = "plantillas") {
+    $$("#agregar .rail button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    const box = $("#agregar .contenido");
+    if (tab === "plantillas") {
+      panelPlantillas(box);
+    } else if (tab === "formas") {
+      box.innerHTML = `<div class="grilla">${Object.entries(SHAPES.FORMAS).map(([k, f]) => `<button class="item" data-k="${k}">${thumb(f.gen(f.d[0], f.d[1], Object.fromEntries((f.params || []).map((q) => [q.k, q.d]))))}<span>${f.nombre}</span></button>`).join("")}</div>`;
+      $$(".item", box).forEach((b) => b.addEventListener("click", () => {
+        const f = b.dataset.k;
+        agregar([M.nuevaForma(f, { capa: ed.capaActiva, laser: f === "laureles" || f === "anillo" ? "grabar" : "cortar" })]);
+      }));
+    } else if (tab === "texto") {
+      box.innerHTML = `<div class="lista">${T.names().map((n) => {
+        const t = T.text("Texto", { font: n, capH: 10 });
+        return `<button class="item fila" data-f="${esc(n)}">${thumb(t.polys, "txt")}<span>${esc(n)}</span></button>`;
+      }).join("")}</div>`;
+      $$(".item", box).forEach((b) => b.addEventListener("click", () => agregar([M.nuevoTexto("Texto", { capa: ed.capaActiva, p: { fuente: b.dataset.f, alto: 8 } })])));
+    } else if (tab === "imagen") {
+      box.innerHTML = `<label class="subir"><input type="file" accept="image/*,.svg" hidden><b>Subir imagen o logo</b><span>PNG, JPG o SVG. Se pasa a vector acá.</span></label>`;
+      $("input", box).addEventListener("change", async (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        const src = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
+        const el = { id: M.uid(), kind: "imagen", x: 0, y: 0, w: 60, h: 60, rot: 0, capa: ed.capaActiva, laser: "grabar", contorno: 0, p: { umbral: 140, invertir: false, nombre: f.name } };
+        imgSrc.set(el.id, src);
+        await vectorizar(el);
+        agregar([el]);
+      });
+    } else if (tab === "mias") {
+      const favs = leerFavs();
+      box.innerHTML = favs.length
+        ? `<div class="grilla">${favs.map((f, i) => `<div class="item fav"><button class="usar" data-i="${i}">${thumb(f.thumb)}<span>${esc(f.nombre)}</span></button><button class="quitar" data-i="${i}" title="Quitar">×</button></div>`).join("")}</div>`
+        : `<p class="vacio">Seleccioná algo del diseño y tocá <b>Guardar en mis formas</b>.</p>`;
+      $$(".usar", box).forEach((b) => b.addEventListener("click", () => insertarFav(favs[+b.dataset.i])));
+      $$(".quitar", box).forEach((b) => b.addEventListener("click", () => { favs.splice(+b.dataset.i, 1); localStorage.setItem(KEY_FAV, JSON.stringify(favs)); panelAgregar("mias"); }));
+    }
+  }
+
+  // ---------- Plantillas (de fábrica + propias, agrupadas por tipo) ----------
+  let abiertoTpl = "Trofeos";
+  const thumbs = new Map();
+  const leerTpl = () => { try { return JSON.parse(localStorage.getItem(KEY_TPL) || "[]"); } catch { return []; } };
+  const guardarTpl = (l) => localStorage.setItem(KEY_TPL, JSON.stringify(l));
+  const todasTpl = () => [
+    ...PLANTILLAS.map((p, i) => ({ key: "b" + i, tipo: p.tipo, nombre: p.nombre, crear: () => ({ ...p.crear(), tipo: p.tipo }) })),
+    ...leerTpl().map((t) => ({ key: "u" + t.id, id: t.id, propia: true, tipo: t.tipo, nombre: t.nombre, crear: () => ({ ...JSON.parse(JSON.stringify(t.doc)), tipo: t.tipo }) })),
+  ];
+  const tiposTpl = () => [...new Set([...TIPOS, ...leerTpl().map((t) => t.tipo)])];
+  const thumbTpl = (t) => {
+    if (!thumbs.has(t.key)) { try { thumbs.set(t.key, docThumb(t.crear())); } catch (e) { thumbs.set(t.key, ""); } }
+    return thumbs.get(t.key);
+  };
+  const olvidarThumb = (id) => thumbs.delete("u" + id);
+
+  const firma = (d) => JSON.stringify([d.capas.map((c) => c.material), d.els.map(({ id, grupo, capa, ...r }) => r)]);
+
+  const chevron = `<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`;
+  // Íconos de línea por tipo de plantilla
+  const ICONOS_TIPO = {
+    trofe: '<path d="M8 21h8M12 16v5M7 4h10v5a5 5 0 0 1-10 0V4zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/>',
+    medall: '<circle cx="12" cy="15" r="5"/><path d="M9 10.8 6 3h4l2 5 2-5h4l-3 7.8"/><path d="M12 13l.8 1.4 1.5.2-1.1 1 .3 1.5-1.5-.7-1.5.7.3-1.5-1.1-1 1.5-.2z"/>',
+    llaver: '<circle cx="6" cy="6" r="3"/><path d="M8.2 8.2 10.5 10.5"/><path d="M10 10h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2z"/><circle cx="13" cy="13" r="1"/>',
+    placa: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M9 14h6"/>',
+  };
+  const iconoTipo = (tipo) => {
+    const k = Object.keys(ICONOS_TIPO).find((x) => tipo.toLowerCase().startsWith(x));
+    return `<svg class="ico-tipo" viewBox="0 0 24 24">${k ? ICONOS_TIPO[k] : '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'}</svg>`;
+  };
+  function panelPlantillas(box) {
+    const lista = todasTpl();
+    const tipos = tiposTpl();
+    if (abiertoTpl && !tipos.includes(abiertoTpl)) abiertoTpl = null;
+    const card = (t) => `<div class="item fav"><button class="usar" data-k="${t.key}">${thumbTpl(t)}<span>${esc(t.nombre)}</span></button>${t.propia ? `<button class="quitar" data-id="${t.id}" title="Borrar plantilla">×</button>` : ""}</div>`;
+    box.innerHTML = `<div class="acordeon">${tipos.map((tipo) => {
+        const ts = lista.filter((t) => t.tipo === tipo);
+        if (!ts.length) return "";
+        const ab = tipo === abiertoTpl;
+        return `<section class="cat${ab ? " abierta" : ""}">
+          <button class="cat-fila" data-t="${esc(tipo)}" aria-expanded="${ab}">${iconoTipo(tipo)}<b>${esc(tipo)}</b><small>${ts.length}</small>${chevron}</button>
+          ${ab ? `<div class="cat-cuerpo"><div class="grilla">${ts.map(card).join("")}</div><button class="link" data-exp="${esc(tipo)}">Exportar ${esc(tipo.toLowerCase())}</button></div>` : ""}
+        </section>`;
+      }).join("")}</div>
+      <div class="acciones-tpl">
+        <button id="t-blanco">En blanco</button>
+        <button id="t-guardar">Guardar como plantilla</button>
+        <label>Importar<input type="file" accept=".json,application/json" multiple hidden></label>
+        <button data-exp="">Exportar todas</button>
+      </div>
+      <form id="t-form" class="t-form" hidden>
+        <label class="campo"><span>Nombre</span><input id="t-nombre" required></label>
+        <label class="campo"><span>Tipo</span><select id="t-tipo">${tipos.map((t) => `<option>${esc(t)}</option>`).join("")}<option value="__nuevo">+ Tipo nuevo…</option></select></label>
+        <label class="campo" id="t-nuevo-wrap" hidden><span>Tipo nuevo</span><input id="t-nuevo"></label>
+        <div class="fila-btn"><button type="submit">Guardar</button><button type="button" id="t-cancelar">Cancelar</button></div>
+      </form>`;
+    $$(".cat-fila", box).forEach((b) => b.addEventListener("click", () => { abiertoTpl = abiertoTpl === b.dataset.t ? null : b.dataset.t; panelPlantillas(box); }));
+    $$(".usar", box).forEach((b) => b.addEventListener("click", () => {
+      const t = lista.find((x) => x.key === b.dataset.k);
+      ed.sel = [];
+      cargar(t.crear(), { ajustar: true });
+      if (matchMedia("(max-width: 900px)").matches) openSheet(null);
+    }));
+    $$(".quitar", box).forEach((b) => b.addEventListener("click", () => {
+      const l = leerTpl(), t = l.find((x) => x.id === b.dataset.id);
+      if (!t || !confirm(`¿Borrar la plantilla “${t.nombre}”?`)) return;
+      guardarTpl(l.filter((x) => x.id !== t.id));
+      olvidarThumb(t.id);
+      panelPlantillas(box);
+      toast("Plantilla borrada");
+    }));
+    $("#t-blanco", box).addEventListener("click", () => { ed.sel = []; cargar(M.nuevoDoc(), { ajustar: true }); });
+    const form = $("#t-form", box), selT = $("#t-tipo", box);
+    $("#t-guardar", box).addEventListener("click", () => {
+      form.hidden = false;
+      $("#t-nombre", box).value = ed.doc.nombre || "Mi plantilla";
+      selT.value = ed.doc.tipo && tipos.includes(ed.doc.tipo) ? ed.doc.tipo : abiertoTpl || tipos[0];
+      $("#t-nombre", box).focus(); $("#t-nombre", box).select();
+    });
+    selT.addEventListener("change", () => {
+      $("#t-nuevo-wrap", box).hidden = selT.value !== "__nuevo";
+      if (selT.value === "__nuevo") $("#t-nuevo", box).focus();
+    });
+    $("#t-cancelar", box).addEventListener("click", () => { form.hidden = true; });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const nombre = $("#t-nombre", box).value.trim() || "Mi plantilla";
+      const tipo = selT.value === "__nuevo" ? ($("#t-nuevo", box).value.trim() || "Mis plantillas") : selT.value;
+      const l = leerTpl();
+      const docCopia = JSON.parse(JSON.stringify({ ...ed.doc, nombre, tipo }));
+      const ya = l.find((x) => x.tipo === tipo && x.nombre.toLowerCase() === nombre.toLowerCase());
+      if (ya) { ya.doc = docCopia; olvidarThumb(ya.id); } else l.push({ id: M.uid("t"), tipo, nombre, doc: docCopia });
+      guardarTpl(l);
+      ed.doc.tipo = tipo; commitSoon();
+      abiertoTpl = tipo;
+      panelPlantillas(box);
+      toast(ya ? "Plantilla actualizada" : `Guardada en ${tipo}`);
+    });
+    $$("[data-exp]", box).forEach((b) => b.addEventListener("click", () => {
+      const tipo = b.dataset.exp;
+      const sel = lista.filter((t) => !tipo || t.tipo === tipo);
+      const data = { formato: "laser-plantillas", v: 1, plantillas: sel.map((t) => { const { plancha, ...d } = t.crear(); return { tipo: t.tipo, nombre: t.nombre, doc: d }; }) };
+      E.download(`plantillas-${slug(tipo || "todas")}.json`, JSON.stringify(data), "application/json");
+    }));
+    $("input[type=file]", box).addEventListener("change", async (e) => {
+      const l = leerTpl();
+      let n = 0, ultimoTipo = null, malos = 0;
+      for (const f of e.target.files) {
+        try {
+          const data = JSON.parse(await f.text());
+          const items = data && data.formato === "laser-plantillas" ? data.plantillas
+            : data && Array.isArray(data.els) && Array.isArray(data.capas) ? [{ tipo: data.tipo || "Mis plantillas", nombre: data.nombre || f.name.replace(/\.(laser\.)?json$/i, ""), doc: data }]
+            : null;
+          if (!items) { malos++; continue; }
+          for (const it of items) {
+            if (!it || !it.doc || !Array.isArray(it.doc.els) || !Array.isArray(it.doc.capas)) continue;
+            const tipo = String(it.tipo || "Mis plantillas").slice(0, 40);
+            let nombre = String(it.nombre || "Plantilla").slice(0, 60);
+            // las de fábrica que vienen sin cambios no se duplican
+            const fab = PLANTILLAS.find((x) => x.tipo === tipo && x.nombre === nombre);
+            if (fab) { if (firma(fab.crear()) === firma(it.doc)) continue; nombre += " (importada)"; }
+            const ya = l.find((x) => x.tipo === tipo && x.nombre === nombre);
+            if (ya) { ya.doc = it.doc; olvidarThumb(ya.id); } else l.push({ id: M.uid("t"), tipo, nombre, doc: it.doc });
+            n++; ultimoTipo = tipo;
+          }
+        } catch (err) { malos++; }
+      }
+      guardarTpl(l);
+      if (ultimoTipo) abiertoTpl = ultimoTipo;
+      panelPlantillas(box);
+      if (!n && !malos) { toast("Esas plantillas ya están"); return; }
+      toast(n ? `Se importaron ${n} plantilla${n === 1 ? "" : "s"}${malos ? ` · ${malos} archivo${malos === 1 ? "" : "s"} sin plantillas` : ""}` : "Ese archivo no tiene plantillas");
+    });
+  }
+
+
+  async function vectorizar(el) {
+    const src = imgSrc.get(el.id);
+    if (!src) return;
+    const r = await TR.trace(src, { threshold: el.p.umbral, invert: el.p.invertir });
+    if (!r.polys.length) { el.img = { id: M.uid("i"), polys: [], ar: 1 }; return; }
+    const b = G.bbox(r.polys);
+    const polys = G.map(r.polys, ([x, y]) => [+((x - b.x) / b.w).toFixed(4), +((y - b.y) / b.h).toFixed(4)]);
+    const ar = b.w / b.h;
+    if (!el.img) { el.w = ar >= 1 ? 60 : 60 * ar; el.h = el.w / ar; }
+    el.img = { id: M.uid("i"), polys, ar };
+  }
+
+  // ---------- Mis formas ----------
+  const leerFavs = () => JSON.parse(localStorage.getItem(KEY_FAV) || "[]");
+  function guardarFav() {
+    const els = ed.selected();
+    if (!els.length) return;
+    const idxs = els.map((e) => ed.doc.capas.findIndex((c) => c.id === e.capa));
+    const base = Math.min(...idxs);
+    const b = M.bboxDoc(ed.doc, ed.sel);
+    const copia = els.map((e, i) => ({ ...JSON.parse(JSON.stringify(e)), x: e.x - (b.x + b.w / 2), y: e.y - (b.y + b.h / 2), capaRel: idxs[i] - base, material: M.capa(ed.doc, e.capa).material }));
+    const nombre = prompt("Nombre para guardarla:", els.length === 1 && els[0].kind === "texto" ? els[0].p.texto.slice(0, 20) : "Mi forma");
+    if (nombre === null) return;
+    const favs = leerFavs();
+    const tp = els.flatMap((e) => [...M.world(e), ...M.contorno(e)]);
+    favs.unshift({ nombre: nombre || "Mi forma", els: copia, thumb: G.simplify(tp, 0.3).map((p) => p.map(([x, y]) => [+x.toFixed(1), +y.toFixed(1)])) });
+    localStorage.setItem(KEY_FAV, JSON.stringify(favs));
+    panelAgregar("mias");
+    toast("Guardada en Mis formas");
+  }
+  function insertarFav(f) {
+    const i0 = Math.max(0, ed.doc.capas.findIndex((c) => c.id === ed.capaActiva));
+    const els = f.els.map((e) => {
+      let c = ed.doc.capas[i0 + e.capaRel];
+      if (!c) c = M.nuevaCapa(ed.doc, e.material);
+      const n = { ...JSON.parse(JSON.stringify(e)), id: M.uid(), capa: c.id };
+      delete n.capaRel; delete n.material;
+      return n;
+    });
+    agregar(els);
+    panelCapas();
+  }
+
+  // ---------- Propiedades ----------
+  const num = (id, label, val, step = 0.5, extra = "") =>
+    `<label class="campo"><span>${label}</span><input id="${id}" type="number" inputmode="decimal" step="${step}" value="${+(+val).toFixed(2)}" ${extra}></label>`;
+  const sel = (id, label, opts, val) =>
+    `<label class="campo"><span>${label}</span><select id="${id}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === val ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+
+  function panelEditar() {
+    if (ed.vista === "plancha") return panelPlancha();
+    const box = $("#editar .contenido");
+    const els = ed.selected();
+    if (!els.length) {
+      box.innerHTML = `<h3>Mesa de la máquina</h3><div class="dos">${num("m-w", "Ancho (mm)", ed.doc.mesa.w, 10)}${num("m-h", "Alto (mm)", ed.doc.mesa.h, 10)}</div>`;
+      $("#m-w").addEventListener("input", (e) => { ed.doc.mesa.w = +e.target.value || 600; ed.changed(); commitSoon(); });
+      $("#m-h").addEventListener("input", (e) => { ed.doc.mesa.h = +e.target.value || 400; ed.changed(); commitSoon(); });
+      return;
+    }
+    const el = els[0], uno = els.length === 1;
+    const capas = [...ed.doc.capas].reverse().map((c) => [c.id, `${c.nombre} · ${R.MATERIALS[c.material].label}`]);
+    const esGrupo = els.length > 1 && els.every((x) => x.grupo && x.grupo === el.grupo);
+    let h = `<h3>${uno ? titulo(el) : esGrupo ? `Grupo · ${els.length} elementos` : `${els.length} elementos`}</h3>`;
+    if (uno && el.kind === "texto") {
+      h += `<label class="campo"><span>Texto</span><textarea id="p-texto" rows="${Math.min(5, el.p.texto.split("\n").length + 1)}">${esc(el.p.texto)}</textarea></label>`;
+      h += `<div class="dos">${sel("p-fuente", "Fuente", T.names().map((n) => [n, n]), el.p.fuente)}${num("p-alto", "Alto de letra (mm)", el.p.alto, 0.5)}</div>`;
+    }
+    const mezcla = (k) => els.some((x) => x[k] !== el[k]);
+    const laserOpts = mezcla("laser") ? [["", "Varios"], ...M.LASER] : M.LASER;
+    const capaOpts = [...(mezcla("capa") ? [["", "Varias"]] : []), ...capas, ["__nueva", "+ Capa nueva"]];
+    h += `<div class="dos">${sel("p-laser", "Láser", laserOpts, mezcla("laser") ? "" : el.laser)}${num("p-contorno", "Contorno (mm)", el.contorno || 0, 0.5, 'min="0"')}</div>`;
+    h += sel("p-capa", "Capa", capaOpts, mezcla("capa") ? "" : el.capa);
+    if (uno) {
+      h += `<div class="cuatro">${num("p-x", "X", el.x, 1)}${num("p-y", "Y", el.y, 1)}`;
+      h += el.kind === "texto" ? num("p-rot", "Giro (°)", el.rot, 1) + "</div>" : `${num("p-w", "Ancho", el.w, 0.5)}${num("p-h", "Alto", el.h, 0.5)}</div>${num("p-rot", "Giro (°)", el.rot, 1)}`;
+      if (el.kind === "forma") for (const q of SHAPES.FORMAS[el.forma].params || []) h += num("pp-" + q.k, q.l, el.p[q.k], q.step, `min="${q.min}" max="${q.max}" data-k="${q.k}" class="pp"`);
+      if (el.kind === "imagen" && imgSrc.has(el.id)) h += `<label class="campo"><span>Blanco y negro</span><input id="p-umbral" type="range" min="20" max="235" value="${el.p.umbral}"></label><label class="campo check"><input id="p-inv" type="checkbox" ${el.p.invertir ? "checked" : ""}><span>Invertir</span></label>`;
+    }
+    h += `<div class="acciones">
+      ${els.length > 1 && !(els.every((x) => x.grupo && x.grupo === el.grupo)) ? `<button id="a-agrupar">Agrupar</button>` : ""}
+      ${els.some((x) => x.grupo) ? `<button id="a-desagrupar">Desagrupar</button>` : ""}
+      <button id="a-dup">Duplicar</button>
+      <button id="a-borde">Borde en la capa de abajo</button>
+      <button id="a-fav">Guardar en mis formas</button>
+      <button id="a-del" class="peligro">Borrar</button></div>`;
+    box.innerHTML = h;
+
+    const all = (f) => { for (const e of ed.selected()) f(e); ed.changed(); commitSoon(); };
+    const on = (id, ev, f) => { const n = $("#" + id); if (n) n.addEventListener(ev, f); };
+    on("p-texto", "input", (e) => all((x) => { if (x.kind === "texto") x.p.texto = e.target.value; }));
+    on("p-fuente", "change", (e) => all((x) => { if (x.kind === "texto") x.p.fuente = e.target.value; }));
+    on("p-alto", "input", (e) => { const v = +e.target.value; if (v > 0) all((x) => { if (x.kind === "texto") x.p.alto = v; }); });
+    on("p-laser", "change", (e) => { if (e.target.value) all((x) => (x.laser = e.target.value)); });
+    on("p-contorno", "input", (e) => all((x) => (x.contorno = Math.max(0, +e.target.value || 0))));
+    on("p-capa", "change", (e) => {
+      let id = e.target.value;
+      if (!id) return;
+      if (id === "__nueva") { const i = ed.doc.capas.findIndex((c) => c.id === el.capa); id = M.nuevaCapa(ed.doc, "madera", i + 1).id; }
+      for (const x of ed.selected()) x.capa = id;
+      ed.capaActiva = id;
+      ed.changed({ panels: true }); commitSoon(0);
+    });
+    for (const k of ["x", "y", "w", "h", "rot"]) on("p-" + k, "input", (e) => { const v = parseFloat(e.target.value); if (!isNaN(v) && (k === "x" || k === "y" || k === "rot" || v > 0)) { el[k] = v; ed.changed(); commitSoon(); } });
+    $$(".pp", box).forEach((n) => n.addEventListener("input", () => { const v = parseFloat(n.value); if (!isNaN(v)) { el.p[n.dataset.k] = v; ed.changed(); commitSoon(); } }));
+    on("p-umbral", "change", async (e) => { el.p.umbral = +e.target.value; await vectorizar(el); ed.changed(); commitSoon(); });
+    on("p-inv", "change", async (e) => { el.p.invertir = e.target.checked; await vectorizar(el); ed.changed(); commitSoon(); });
+    on("a-agrupar", "click", () => { const g = M.uid("g"); for (const x of ed.selected()) x.grupo = g; ed.changed({ panels: true, commit: true }); });
+    on("a-desagrupar", "click", () => { for (const x of ed.selected()) delete x.grupo; ed.changed({ panels: true, commit: true }); });
+    on("a-dup", "click", duplicar);
+    on("a-del", "click", borrar);
+    on("a-fav", "click", guardarFav);
+    on("a-borde", "click", () => {
+      const nuevos = ed.selected().map((x) => M.bordeAbajo(ed.doc, x, 4));
+      ed.changed({ panels: true, commit: true });
+      toast(`Borde agregado en "${M.capa(ed.doc, nuevos[0].capa).nombre}"`);
+    });
+  }
+  // ---------- Plancha (acomodo para cortar) ----------
+  let nestTimer = 0;
+  function recalcular(ms = 200) {
+    clearTimeout(nestTimer);
+    const r = $("#resultado");
+    if (r) r.innerHTML = `<p class="vacio">Acomodando…</p>`;
+    nestTimer = setTimeout(() => {
+      const t0 = performance.now();
+      ed.nest = NEST.todo(ed.doc);
+      ed.nest.ms = performance.now() - t0;
+      CANVAS.render(); CANVAS.fit();
+      resultadoPlancha();
+    }, ms);
+  }
+  function panelPlancha() {
+    const box = $("#editar .contenido");
+    const c = { copias: 1, sep: 2, margen: 5, giro: 90, llenar: false, ...(ed.doc.plancha || {}) };
+    ed.doc.plancha = c;
+    box.innerHTML = `<h3>Plancha</h3>
+      <div class="dos">${num("m-w", "Ancho (mm)", ed.doc.mesa.w, 10)}${num("m-h", "Alto (mm)", ed.doc.mesa.h, 10)}</div>
+      <div class="dos">${num("n-copias", "Copias", c.copias, 1, `min="1" ${c.llenar ? "disabled" : ""}`)}
+        <label class="campo check abajo"><input id="n-llenar" type="checkbox" ${c.llenar ? "checked" : ""}><span>Llenar la plancha</span></label></div>
+      <div class="dos">${num("n-sep", "Separación (mm)", c.sep, 0.5, 'min="0"')}${num("n-margen", "Margen (mm)", c.margen, 1, 'min="0"')}</div>
+      ${sel("n-giro", "Girar piezas", [["90", "Cada 90°"], ["45", "Cada 45°"], ["0", "No girar (respetar la veta)"]], String(c.giro))}
+      <div id="resultado"></div>`;
+    const set = (k, v) => { ed.doc.plancha[k] = v; commitSoon(); recalcular(); };
+    $("#m-w").addEventListener("input", (e) => { ed.doc.mesa.w = +e.target.value || 600; commitSoon(); recalcular(400); });
+    $("#m-h").addEventListener("input", (e) => { ed.doc.mesa.h = +e.target.value || 400; commitSoon(); recalcular(400); });
+    $("#n-copias").addEventListener("input", (e) => { const v = Math.max(1, Math.round(+e.target.value || 1)); set("copias", v); });
+    $("#n-llenar").addEventListener("change", (e) => { ed.doc.plancha.llenar = e.target.checked; $("#n-copias").disabled = e.target.checked; commitSoon(); recalcular(0); });
+    $("#n-sep").addEventListener("input", (e) => set("sep", Math.max(0, +e.target.value || 0)));
+    $("#n-margen").addEventListener("input", (e) => set("margen", Math.max(0, +e.target.value || 0)));
+    $("#n-giro").addEventListener("change", (e) => set("giro", +e.target.value));
+    if (ed.nest) resultadoPlancha(); else recalcular(0);
+  }
+  function resultadoPlancha() {
+    const r = $("#resultado");
+    if (!r || !ed.nest) return;
+    const n = ed.nest;
+    if (n.cfg.llenar) $("#n-copias").value = n.copias;
+    let h = "";
+    if (n.cfg.llenar) h += `<p class="dato"><b>${n.copias}</b> ${n.copias === 1 ? "juego completo" : "juegos completos"} por plancha${n.limita && n.grupos.length > 1 ? ` · limita ${esc(R.MATERIALS[n.limita].label)}` : ""}</p>`;
+    h += `<ul class="hojas">`;
+    for (const g of n.grupos) g.hojas.forEach((hh, i) => {
+      h += `<li><i class="sw" style="background:${R.MATERIALS[g.material].fill}"></i>
+        <div><b>${esc(R.MATERIALS[g.material].label)}${g.hojas.length > 1 ? ` · ${i + 1}/${g.hojas.length}` : ""}</b>
+        <small>${hh.items.length} pieza${hh.items.length === 1 ? "" : "s"} · ocupa ${Math.ceil(hh.ext.w)} × ${Math.ceil(hh.ext.h)} mm · ${pct(hh.ext.uso)}</small></div>
+        <button data-g="${esc(g.material)}" data-i="${i}" data-f="svg">SVG</button><button data-g="${esc(g.material)}" data-i="${i}" data-f="dxf">DXF</button></li>`;
+    });
+    h += `</ul>`;
+    const fuera = n.grupos.flatMap((g) => g.noEntran);
+    if (fuera.length) h += `<p class="aviso">${fuera.length} pieza${fuera.length > 1 ? "s no entran" : " no entra"} en la mesa: agrandala o achicá la pieza.</p>`;
+    r.innerHTML = h;
+    $$("button[data-f]", r).forEach((b) => b.addEventListener("click", () => bajarHoja(b.dataset.g, +b.dataset.i, b.dataset.f)));
+  }
+  function bajarHoja(material, i, f) {
+    const n = ed.nest, g = n.grupos.find((x) => x.material === material);
+    const nombre = `${slug(ed.doc.nombre)}-${slug(R.MATERIALS[material].label)}-plancha-${i + 1}`;
+    const lay = NEST.layoutDeHoja(g.hojas[i], n.W, n.H, nombre);
+    if (f === "svg") E.download(nombre + ".svg", E.toSVG(lay, { title: nombre }), "image/svg+xml");
+    else E.download(nombre + ".dxf", E.toDXF(lay), "application/dxf");
+  }
+
+  const titulo = (el) => el.kind === "texto" ? "Texto" : el.kind === "imagen" ? "Imagen" : SHAPES.FORMAS[el.forma].nombre;
+
+  // Actualiza los números mientras se arrastra (sin rehacer el panel)
+  function syncInputs() {
+    const el = ed.selected()[0];
+    if (!el || ed.sel.length !== 1) return;
+    const set = (id, v) => { const n = $("#" + id); if (n && document.activeElement !== n) n.value = +(+v).toFixed(2); };
+    set("p-x", el.x); set("p-y", el.y); set("p-w", el.w); set("p-h", el.h); set("p-rot", el.rot);
+    if (el.kind === "texto") set("p-alto", el.p.alto);
+  }
+
+  function duplicar() {
+    const gmap = {};
+    const nuevos = ed.selected().map((e) => {
+      const n = { ...JSON.parse(JSON.stringify(e)), id: M.uid(), x: e.x + 8, y: e.y + 8 };
+      if (n.grupo) n.grupo = gmap[n.grupo] = gmap[n.grupo] || M.uid("g");
+      return n;
+    });
+    nuevos.forEach((n, i) => { if (imgSrc.has(ed.sel[i])) imgSrc.set(n.id, imgSrc.get(ed.sel[i])); });
+    ed.doc.els.push(...nuevos);
+    ed.select(nuevos.map((n) => n.id));
+    ed.changed({ commit: true });
+  }
+  function borrar() {
+    ed.doc.els = ed.doc.els.filter((e) => !ed.sel.includes(e.id));
+    ed.select([]);
+    ed.changed({ commit: true });
+  }
+
+  // ---------- Capas ----------
+  function panelCapas() {
+    const box = $("#capas .contenido");
+    const piezas = M.piezas(ed.doc);
+    const filas = [...ed.doc.capas].map((c, i) => ({ c, i, pc: piezas[i] })).reverse();
+    box.innerHTML = `<ul class="capas">${filas.map(({ c, i, pc }) => {
+      const m = R.MATERIALS[c.material];
+      const b = pc.cut.length ? G.bbox(pc.cut) : null;
+      return `<li class="${c.id === ed.capaActiva ? "on" : ""} ${c.visible ? "" : "oculta"}" data-id="${c.id}">
+        <i class="sw" style="background:${m.fill}"></i>
+        <div class="info"><input class="nom" value="${esc(c.nombre)}"><small>${b ? `${b.w.toFixed(0)} × ${b.h.toFixed(0)} mm` : pc.sinForma ? "falta algo que cortar" : "vacía"}</small></div>
+        <select class="mat">${Object.entries(R.MATERIALS).map(([k, mm]) => `<option value="${k}" ${k === c.material ? "selected" : ""}>${esc(mm.label)}</option>`).join("")}</select>
+        <div class="btns">
+          <button class="ojo" title="${c.visible ? "Ocultar" : "Mostrar"}">${c.visible ? "◉" : "○"}</button>
+          <button class="sube" title="Subir" ${i === ed.doc.capas.length - 1 ? "disabled" : ""}>↑</button>
+          <button class="baja" title="Bajar" ${i === 0 ? "disabled" : ""}>↓</button>
+          <button class="quita" title="Borrar capa" ${ed.doc.capas.length === 1 ? "disabled" : ""}>×</button>
+        </div></li>`;
+    }).join("")}</ul>
+    <div class="acciones"><button id="c-nueva">+ Capa</button><button id="c-unir" ${ed.doc.capas.length < 2 ? "disabled" : ""}>Todo en una capa</button></div>`;
+    $$("li", box).forEach((li) => {
+      const c = M.capa(ed.doc, li.dataset.id), i = ed.doc.capas.indexOf(c);
+      li.addEventListener("click", (e) => { if (e.target.closest("button,select,input")) return; ed.capaActiva = c.id; ed.select(ed.doc.els.filter((x) => x.capa === c.id).map((x) => x.id)); });
+      $(".nom", li).addEventListener("focus", () => { ed.capaActiva = c.id; $$("li", box).forEach((x) => x.classList.toggle("on", x === li)); });
+      $(".nom", li).addEventListener("change", (e) => { c.nombre = e.target.value || c.nombre; commitSoon(0); });
+      $(".mat", li).addEventListener("change", (e) => { c.material = e.target.value; ed.changed({ panels: true, commit: true }); });
+      $(".ojo", li).addEventListener("click", () => { c.visible = !c.visible; ed.changed({ panels: true, commit: true }); });
+      $(".sube", li).addEventListener("click", () => { ed.doc.capas.splice(i, 1); ed.doc.capas.splice(i + 1, 0, c); ed.changed({ panels: true, commit: true }); });
+      $(".baja", li).addEventListener("click", () => { ed.doc.capas.splice(i, 1); ed.doc.capas.splice(i - 1, 0, c); ed.changed({ panels: true, commit: true }); });
+      $(".quita", li).addEventListener("click", () => {
+        const n = ed.doc.els.filter((x) => x.capa === c.id).length;
+        if (n && !confirm(`La capa "${c.nombre}" tiene ${n} elemento${n > 1 ? "s" : ""}. ¿Borrarla con todo?`)) return;
+        ed.doc.els = ed.doc.els.filter((x) => x.capa !== c.id);
+        ed.doc.capas.splice(i, 1);
+        if (ed.capaActiva === c.id) ed.capaActiva = ed.doc.capas[Math.max(0, i - 1)].id;
+        ed.select([]); ed.changed({ commit: true });
+      });
+    });
+    $("#c-nueva").addEventListener("click", () => {
+      const i = ed.doc.capas.findIndex((c) => c.id === ed.capaActiva);
+      ed.capaActiva = M.nuevaCapa(ed.doc, "madera", i + 1).id;
+      ed.changed({ panels: true, commit: true });
+    });
+    $("#c-unir").addEventListener("click", () => {
+      M.unirCapas(ed.doc);
+      ed.capaActiva = ed.doc.capas[0].id;
+      ed.changed({ panels: true, commit: true });
+      toast("Todo quedó en una capa: lo que se cortaba arriba ahora se marca como línea");
+    });
+  }
+
+  // ---------- Descargas ----------
+  const slug = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "diseno";
+  const enMesa = (pcs) => ({ placed: pcs.map((pc) => ({ pc, dx: 0, dy: 0 })), w: ed.doc.mesa.w, h: ed.doc.mesa.h });
+
+  function menuDescargas() {
+    const piezas = M.piezas(ed.doc).filter((p) => !p.vacia);
+    const capas = piezas.map((p, i) => `<div class="fila-dl"><span><i class="sw" style="background:${R.MATERIALS[p.material].fill}"></i>${esc(p.name)}</span><button data-c="${i}" data-f="svg">SVG</button><button data-c="${i}" data-f="dxf">DXF</button></div>`).join("");
+    const m = $("#menu-dl");
+    if (!ed.nest) { ed.nest = NEST.todo(ed.doc); }
+    const hojas = ed.nest.grupos.flatMap((g) => g.hojas.map((h, i) => `<div class="fila-dl"><span><i class="sw" style="background:${R.MATERIALS[g.material].fill}"></i>${esc(R.MATERIALS[g.material].label)}${g.hojas.length > 1 ? ` ${i + 1}/${g.hojas.length}` : ""} <small>${h.items.length} pzs</small></span><button data-hg="${esc(g.material)}" data-hi="${i}" data-f="svg">SVG</button><button data-hg="${esc(g.material)}" data-hi="${i}" data-f="dxf">DXF</button></div>`)).join("");
+    m.innerHTML = `<p class="t">Planchas acomodadas${ed.nest.copias > 1 ? ` · ${ed.nest.copias} copias` : ""}</p>${hojas || `<p class="vacio">No hay nada para cortar todavía.</p>`}
+      <hr><p class="t">Cada capa en su lugar de la mesa</p>${capas}
+      <hr><button class="opt" data-x="png">Imagen para el cliente (PNG)</button>
+      <hr><button class="opt" data-x="json">Guardar diseño (.json)</button><label class="opt">Abrir diseño…<input type="file" accept=".json,application/json" hidden></label>`;
+    $$("button[data-hg]", m).forEach((b) => b.addEventListener("click", () => { bajarHoja(b.dataset.hg, +b.dataset.hi, b.dataset.f); cerrarMenu(); }));
+    $$("button[data-c]", m).forEach((b) => b.addEventListener("click", () => {
+      const base = slug(ed.doc.nombre);
+      let lay, nombre;
+      if (b.dataset.c === "todo") { lay = E.layout(piezas, { sheetW: ed.doc.mesa.w, sheetH: ed.doc.mesa.h }); nombre = `${base}-todo`; if (!lay.fits) toast("No entra todo en la mesa: te conviene bajar por capa"); }
+      else { const p = piezas[+b.dataset.c]; lay = enMesa([p]); nombre = `${base}-${slug(p.name)}-${slug(R.MATERIALS[p.material].label)}`; fueraDeMesa(p); }
+      if (b.dataset.f === "svg") E.download(nombre + ".svg", E.toSVG(lay, { title: nombre }), "image/svg+xml");
+      else E.download(nombre + ".dxf", E.toDXF(lay), "application/dxf");
+      cerrarMenu();
+    }));
+    $("[data-x=png]", m).addEventListener("click", async () => { E.download(`${slug(ed.doc.nombre)}.png`, await R.svgToPNG(maqueta(), 2000)); cerrarMenu(); });
+    $("[data-x=json]", m).addEventListener("click", () => { E.download(`${slug(ed.doc.nombre)}.laser.json`, JSON.stringify(ed.doc), "application/json"); cerrarMenu(); });
+    $("input", m).addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const doc = JSON.parse(await f.text()); if (!doc.capas || !doc.els) throw 0; ed.sel = []; cargar(doc, { ajustar: true }); }
+      catch { toast("Ese archivo no es un diseño válido"); }
+      cerrarMenu();
+    });
+  }
+  const fueraDeMesa = (p) => {
+    const b = G.bbox([...p.cut, ...p.engrave]);
+    if (b.x < 0 || b.y < 0 || b.x1 > ed.doc.mesa.w || b.y1 > ed.doc.mesa.h) toast(`"${p.name}" se sale de la mesa: movelo adentro antes de cortar`);
+  };
+  const cerrarMenu = () => { $("#menu-dl").hidden = true; };
+
+  function maqueta() {
+    const ps = M.piezas(ed.doc).filter((p) => !p.vacia && p.capa.visible);
+    const b = G.bbox(ps.flatMap((p) => (p.cut.length ? p.cut : p.engrave))), pad = Math.max(b.w, b.h) * 0.08;
+    const x0 = b.x - pad, y0 = b.y - pad, w = b.w + 2 * pad, h = b.h + 2 * pad;
+    let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w * 5}" height="${h * 5}">${R.defs()}<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#efebe4"/>`;
+    ps.forEach((p, i) => {
+      const m = R.MATERIALS[p.material];
+      if (p.cut.length) s += `<path d="${G.toPathD(p.cut)}" fill="${R.fillOf(p.material)}" fill-rule="evenodd" stroke="${m.edge}" stroke-width="0.6" filter="url(#${i ? "sh" : "sh2"})"/>`;
+      if (p.engrave.length) s += `<path d="${G.toPathD(p.engrave)}" fill="${m.engrave}" fill-rule="evenodd"/>`;
+      if (p.linea.length) s += `<path d="${G.toPathD(p.linea)}" fill="none" stroke="${m.engrave}" stroke-width="0.5"/>`;
+    });
+    return s + `</svg>`;
+  }
+
+  // ---------- Hojas (celular) y avisos ----------
+  function openSheet(name, alternar = false) {
+    document.body.dataset.sheet = alternar && document.body.dataset.sheet === name ? "" : name || "";
+    $$(".barra-movil button").forEach((b) => b.classList.toggle("on", b.dataset.sheet === document.body.dataset.sheet));
+  }
+  let toastT = 0;
+  function toast(msg) {
+    const t = $("#toast");
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3200);
+  }
+
+  // ---------- Inicio ----------
+  function init() {
+    T.load();
+    CANVAS.init($("#stage"), ed);
+    $$("#agregar .rail button").forEach((b) => b.addEventListener("click", () => panelAgregar(b.dataset.tab)));
+    $("#undo").addEventListener("click", deshacer);
+    $("#redo").addEventListener("click", rehacer);
+    $("#nombre").addEventListener("change", (e) => { ed.doc.nombre = e.target.value || "Sin título"; commitSoon(0); });
+    $$(".vista button").forEach((b) => b.addEventListener("click", () => {
+      if (ed.vista === b.dataset.v) return;
+      ed.vista = b.dataset.v;
+      $$(".vista button").forEach((x) => x.classList.toggle("on", x === b));
+      document.body.dataset.vista = ed.vista;
+      $(".barra-movil button[data-sheet=editar]").textContent = ed.vista === "plancha" ? "Plancha" : "Editar";
+      if (ed.vista === "plancha") { ed.select([]); ed.nest = null; panelEditar(); }
+      else { CANVAS.render(); CANVAS.fit(); panelEditar(); }
+    }));
+    $("#z-mas").addEventListener("click", () => CANVAS.zoom(1.25));
+    $("#z-menos").addEventListener("click", () => CANVAS.zoom(0.8));
+    $("#z-fit").addEventListener("click", () => CANVAS.fit());
+    $("#dl").addEventListener("click", (e) => { e.stopPropagation(); const m = $("#menu-dl"); if (m.hidden) { menuDescargas(); m.hidden = false; } else cerrarMenu(); });
+    document.addEventListener("click", (e) => { if (!e.target.closest("#menu-dl, #dl")) cerrarMenu(); });
+    $$(".barra-movil button").forEach((b) => b.addEventListener("click", () => openSheet(b.dataset.sheet, true)));
+    $$(".cerrar-hoja").forEach((b) => b.addEventListener("click", () => openSheet(null)));
+
+    document.addEventListener("keydown", (e) => {
+      const enCampo = e.target.closest("input, textarea, select");
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") { if (enCampo) return; e.preventDefault(); e.shiftKey ? rehacer() : deshacer(); return; }
+      if (enCampo) return;
+      if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); if (ed.sel.length) duplicar(); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && ed.sel.length) { e.preventDefault(); borrar(); }
+      else if (e.key === "Escape") ed.select([]);
+      else if (e.key.startsWith("Arrow") && ed.sel.length) {
+        e.preventDefault();
+        const s = e.shiftKey ? 10 : 1;
+        for (const el of ed.selected()) { if (e.key === "ArrowLeft") el.x -= s; if (e.key === "ArrowRight") el.x += s; if (e.key === "ArrowUp") el.y -= s; if (e.key === "ArrowDown") el.y += s; }
+        ed.changed({ live: true }); commitSoon();
+      }
+    });
+
+    let doc = null;
+    const q = new URLSearchParams(location.search);
+    if (q.get("plantilla")) {
+      const k = q.get("plantilla").toLowerCase();
+      const p = PLANTILLAS.find((x) => x.nombre.toLowerCase() === k) || PLANTILLAS.find((x) => x.tipo.toLowerCase().startsWith(k));
+      if (p) doc = { ...p.crear(), tipo: p.tipo };
+    }
+    abiertoTpl = q.get("tipo") || doc.tipo || abiertoTpl;
+    if (!doc) try { doc = JSON.parse(localStorage.getItem(KEY)); } catch { doc = null; }
+    if (!doc || !doc.capas) doc = PLANTILLAS[0].crear();
+    panelAgregar(q.get("panel") || "plantillas");
+    cargar(doc, { ajustar: true });
+    if (q.get("llenar")) ed.doc.plancha = { ...(ed.doc.plancha || {}), llenar: true };
+    if (q.get("vista") === "plancha") $(".vista button[data-v=plancha]").click();
+    if (q.get("sel") === "1" && ed.doc.els.length) ed.select([ed.doc.els[ed.doc.els.length - 1].id]);
+    if (q.get("hoja")) openSheet(q.get("hoja"));
+  }
+  window.addEventListener("DOMContentLoaded", init);
+  window.ED = ed;
+})();

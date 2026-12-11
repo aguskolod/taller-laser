@@ -1,0 +1,168 @@
+// Modelo del diseño: capas (piezas de material apiladas) y elementos (formas, textos, imágenes).
+// Un diseño es JSON puro: se guarda, se comparte y lo puede escribir un agente de IA.
+//
+// doc = { v, nombre, mesa:{w,h}, capas:[{id,nombre,material,espesor,visible}], els:[el] }   (capas[0] = la de abajo)
+// el  = { id, kind:'forma'|'texto'|'imagen', forma?, x, y (centro, mm), w, h, rot (grados), capa,
+//         laser:'cortar'|'grabar'|'marcar'|'calar'|'nada', contorno (mm, 0 = sin), grupo?, p:{...parámetros}, img?:{polys,ar} }
+(function () {
+  const M = {};
+  let seq = 0;
+  M.uid = (p = "e") => p + Date.now().toString(36).slice(-4) + (seq++).toString(36);
+
+  M.LASER = [
+    ["cortar", "Cortar"],
+    ["grabar", "Grabar (relleno)"],
+    ["marcar", "Marcar (línea)"],
+    ["calar", "Calar (agujero)"],
+    ["nada", "Nada (solo su contorno)"],
+  ];
+
+  M.nuevoDoc = () => ({
+    v: 1, nombre: "Sin título", mesa: { w: 600, h: 400 },
+    capas: [{ id: M.uid("c"), nombre: "Capa 1", material: "madera", espesor: 3, visible: true }],
+    els: [],
+  });
+
+  M.nuevaCapa = (doc, material = "madera", idx = doc.capas.length) => {
+    const c = { id: M.uid("c"), nombre: `Capa ${doc.capas.length + 1}`, material, espesor: 3, visible: true };
+    doc.capas.splice(idx, 0, c);
+    return c;
+  };
+  M.capa = (doc, id) => doc.capas.find((c) => c.id === id) || doc.capas[0];
+
+  M.nuevaForma = (forma, extra = {}) => {
+    const f = SHAPES.FORMAS[forma];
+    const p = {};
+    for (const q of f.params || []) p[q.k] = q.d;
+    return { id: M.uid(), kind: "forma", forma, x: 0, y: 0, w: f.d[0], h: f.d[1], rot: 0, laser: "cortar", contorno: 0, ...extra, p: { ...p, ...(extra.p || {}) } };
+  };
+  M.nuevoTexto = (texto = "Texto", extra = {}) => ({
+    id: M.uid(), kind: "texto", x: 0, y: 0, w: 10, h: 10, rot: 0, laser: "grabar", contorno: 0, ...extra,
+    p: { texto, fuente: "Montserrat ExtraBold", alto: 8, interlineado: 1.45, ...(extra.p || {}) },
+  });
+
+  // ---------- Geometría ----------
+  const cache = new Map();
+  const keyOf = (el) => JSON.stringify([el.kind, el.forma, el.kind === "texto" ? 0 : +el.w.toFixed(3), el.kind === "texto" ? 0 : +el.h.toFixed(3), el.p, el.img && el.img.id]);
+
+  // Polígonos locales (centrados en 0, sin rotar). En texto, además actualiza el.w / el.h.
+  M.local = (el) => {
+    const k = keyOf(el);
+    let r = cache.get(k);
+    if (!r) {
+      let polys = [];
+      if (el.kind === "forma") polys = SHAPES.FORMAS[el.forma].gen(el.w, el.h, el.p);
+      else if (el.kind === "texto") {
+        const lines = String(el.p.texto || "").split("\n");
+        const lh = el.p.alto * (el.p.interlineado || 1.45);
+        lines.forEach((ln, i) => {
+          polys.push(...T.text(ln, { font: el.p.fuente, capH: el.p.alto, cx: 0, cy: (i - (lines.length - 1) / 2) * lh }).polys);
+        });
+        if (polys.length) {
+          const b = G.bbox(polys);
+          polys = G.translate(polys, -(b.x + b.w / 2), -(b.y + b.h / 2));
+        }
+      } else if (el.kind === "imagen" && el.img) {
+        polys = G.map(el.img.polys, ([u, v]) => [(u - 0.5) * el.w, (v - 0.5) * el.h]);
+      }
+      // normalizar agujeros: texto con regla no-cero (letras que se pisan), imágenes con par-impar
+      const norm = polys.length ? (el.kind === "imagen" ? G.unionEvenOdd(polys) : G.union(polys)) : [];
+      r = { polys: norm, bb: G.bbox(norm) };
+      cache.set(k, r);
+      if (cache.size > 600) cache.delete(cache.keys().next().value);
+    }
+    if (el.kind === "texto") { el.w = Math.max(1, r.bb.w); el.h = Math.max(1, r.bb.h); }
+    return r.polys;
+  };
+
+  M.toWorld = (el, polys) => {
+    const a = ((el.rot || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    return G.map(polys, ([x, y]) => [el.x + x * c - y * s, el.y + x * s + y * c]);
+  };
+  M.world = (el) => M.toWorld(el, M.local(el));
+
+  // Contornos exteriores (sin agujeros)
+  M.outers = (polys) => {
+    if (!polys.length) return polys;
+    const big = polys.reduce((a, b) => (Math.abs(G.area(a)) > Math.abs(G.area(b)) ? a : b));
+    const sg = Math.sign(G.area(big));
+    return polys.filter((p) => Math.sign(G.area(p)) === sg);
+  };
+
+  // Contorno alrededor (para llaveros, nombres, logos): une las partes y agranda
+  M.contorno = (el) => {
+    let polys = M.local(el);
+    if (!polys.length || !(el.contorno > 0)) return [];
+    if (el.kind === "texto") {
+      const b = G.bbox(polys);
+      const lines = String(el.p.texto || "").split("\n").length;
+      polys = G.union(polys, [G.rect(b.x + 0.5, -b.h / 2 + b.h * 0.3, Math.max(0, b.w - 1), b.h * 0.4)]);
+      if (lines > 1) polys = G.union(polys, [G.rect(-b.w * 0.05, b.y, b.w * 0.1, b.h)]);
+    }
+    let out = G.offset(M.outers(G.union(polys)), el.contorno, "round");
+    out = M.outers(out);
+    return M.toWorld(el, out);
+  };
+
+  // Geometría física de una capa: lo que se corta, se graba y se marca
+  M.capaGeo = (doc, capa) => {
+    const cut = [], holes = [], eng = [], lin = [];
+    for (const el of doc.els) {
+      if (el.capa !== capa.id) continue;
+      const w = M.world(el);
+      if (el.laser === "cortar") cut.push(...w);
+      else if (el.laser === "calar") holes.push(...w);
+      else if (el.laser === "grabar") eng.push(...w);
+      else if (el.laser === "marcar") lin.push(...w);
+      if (el.contorno > 0) cut.push(...M.contorno(el));
+    }
+    let solid = cut.length ? G.union(cut) : [];
+    if (solid.length && holes.length) solid = G.difference(solid, G.union(holes));
+    const grabado = solid.length && eng.length ? G.intersection(G.unionEvenOdd(eng), solid) : eng.length && !solid.length ? G.unionEvenOdd(eng) : [];
+    return { cut: solid, engrave: grabado, linea: lin, sinForma: !solid.length && (eng.length || lin.length) };
+  };
+
+  // Piezas para exportar (una por capa)
+  M.piezas = (doc) => doc.capas.map((c, i) => {
+    const g = M.capaGeo(doc, c);
+    return { name: c.nombre, material: c.material, capa: c, idx: i, cut: g.cut, engrave: g.engrave, linea: g.linea, qty: 1, vacia: !g.cut.length && !g.engrave.length && !g.linea.length, sinForma: g.sinForma };
+  });
+
+  // ---------- Operaciones de capas ----------
+  // Todo en una sola capa: lo que se cortaba en capas de arriba pasa a marcarse como línea
+  M.unirCapas = (doc) => {
+    const base = doc.capas[0];
+    for (const el of doc.els) {
+      if (el.capa !== base.id) {
+        if (el.laser === "cortar") el.laser = "marcar";
+        el.capa = base.id;
+      }
+    }
+    doc.capas = [base];
+  };
+
+  // Duplica el elemento en la capa de abajo, más grande, para que se vea como borde
+  M.bordeAbajo = (doc, el, mm = 4, material = "negro") => {
+    const i = doc.capas.findIndex((c) => c.id === el.capa);
+    let abajo = doc.capas[i - 1];
+    if (!abajo) abajo = M.nuevaCapa(doc, material, i);
+    const copia = JSON.parse(JSON.stringify(el));
+    copia.id = M.uid(); copia.capa = abajo.id;
+    if (!el.grupo) el.grupo = M.uid("g");
+    copia.grupo = el.grupo;
+    if (el.kind === "forma" && el.laser === "cortar") {
+      copia.w = el.w + 2 * mm; copia.h = el.h + 2 * mm; copia.contorno = 0;
+      if (copia.p && "radio" in copia.p && el.forma === "rect") copia.p.radio = el.p.radio + mm;
+    } else { copia.laser = "nada"; copia.contorno = (el.contorno || 0) + mm; }
+    doc.els.splice(doc.els.indexOf(el), 0, copia);
+    return copia;
+  };
+
+  // Caja (sin rotar) de todos los elementos
+  M.bboxDoc = (doc, ids) => {
+    const els = ids ? doc.els.filter((e) => ids.includes(e.id)) : doc.els;
+    return G.bbox(els.flatMap((e) => [...M.world(e), ...M.contorno(e)]));
+  };
+
+  window.M = M;
+})();
