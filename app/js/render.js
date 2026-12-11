@@ -1,13 +1,20 @@
 // Materiales y "maqueta": cómo se ve el trofeo armado (para mostrarle al cliente antes de cortar).
 (function () {
+  // grupo y corto: para el muestrario. espesor: el más común de cada uno (mm).
   const MATERIALS = {
-    madera: { label: "Madera clara (fibro/terciado)", fill: "#d9b27c", grain: "#a87a45", edge: "#6b4a2a", engrave: "#5b361a" },
-    madera_oscura: { label: "Madera oscura", fill: "#9b6a44", grain: "#6e4527", edge: "#3e2513", engrave: "#2f1a0c" },
-    negro: { label: "MDF negro", fill: "#2b2b2e", edge: "#111", engrave: "#b48a5f" },
-    blanco: { label: "MDF blanco", fill: "#f1eee6", edge: "#8b7b66", engrave: "#6e4a2b" },
-    verde: { label: "MDF verde", fill: "#66764f", edge: "#33402a", engrave: "#b38a5c" },
-    gris: { label: "MDF gris", fill: "#5c5f63", edge: "#2c2e30", engrave: "#c09a70" },
-    acrilico: { label: "Acrílico transparente", fill: "rgba(205,228,242,0.45)", edge: "#8fb3c8", engrave: "rgba(255,255,255,0.9)" },
+    madera: { label: "Madera clara (fibro/terciado)", corto: "Clara", grupo: "Madera", espesor: 3, fill: "#d9b27c", grain: "#a87a45", edge: "#6b4a2a", engrave: "#5b361a" },
+    madera_oscura: { label: "Madera oscura", corto: "Oscura", grupo: "Madera", espesor: 3, fill: "#9b6a44", grain: "#6e4527", edge: "#3e2513", engrave: "#2f1a0c" },
+    negro: { label: "MDF negro", corto: "Negro", grupo: "MDF", espesor: 3, fill: "#2b2b2e", edge: "#111", engrave: "#b48a5f" },
+    blanco: { label: "MDF blanco", corto: "Blanco", grupo: "MDF", espesor: 3, fill: "#f1eee6", edge: "#8b7b66", engrave: "#6e4a2b" },
+    verde: { label: "MDF verde", corto: "Verde", grupo: "MDF", espesor: 3, fill: "#66764f", edge: "#33402a", engrave: "#b38a5c" },
+    gris: { label: "MDF gris", corto: "Gris", grupo: "MDF", espesor: 3, fill: "#5c5f63", edge: "#2c2e30", engrave: "#c09a70" },
+    acrilico: { label: "Acrílico transparente", corto: "Cristal", grupo: "Acrílico", espesor: 3, fill: "rgba(205,228,242,0.45)", edge: "#8fb3c8", engrave: "rgba(255,255,255,0.9)" },
+    acrilico_dorado: { label: "Acrílico espejo dorado", corto: "Dorado", grupo: "Acrílico", espesor: 3, fill: "#d6b04a", edge: "#8a6a1c", engrave: "#6b5214" },
+    acrilico_plateado: { label: "Acrílico espejo plateado", corto: "Plateado", grupo: "Acrílico", espesor: 3, fill: "#c4c9cf", edge: "#7d848c", engrave: "#4f555c" },
+    acrilico_negro: { label: "Acrílico negro", corto: "Negro", grupo: "Acrílico", espesor: 3, fill: "#151517", edge: "#000", engrave: "#d9d9d9" },
+    acrilico_blanco: { label: "Acrílico blanco", corto: "Blanco", grupo: "Acrílico", espesor: 3, fill: "#fbfbf8", edge: "#a8a8a0", engrave: "#9a9a92" },
+    acrilico_rojo: { label: "Acrílico rojo", corto: "Rojo", grupo: "Acrílico", espesor: 3, fill: "#c8262c", edge: "#7a1216", engrave: "#f3c2c2" },
+    acrilico_azul: { label: "Acrílico azul", corto: "Azul", grupo: "Acrílico", espesor: 3, fill: "#1f4fa8", edge: "#0f2a5e", engrave: "#c4d4f3" },
   };
   const R = { MATERIALS };
 

@@ -152,9 +152,10 @@
   const guardarTpl = (l) => localStorage.setItem(KEY_TPL, JSON.stringify(l));
   const todasTpl = () => [
     ...PLANTILLAS.map((p, i) => ({ key: "b" + i, tipo: p.tipo, nombre: p.nombre, crear: () => ({ ...p.crear(), tipo: p.tipo }) })),
+    ...(KIT.listo() ? KITS.trofeos1.map((_, i) => ({ key: "k" + i, tipo: KIT.tipo, nombre: `Modelo ${i + 1}`, crear: () => ({ ...KIT.doc(i), tipo: KIT.tipo }) })) : []),
     ...leerTpl().map((t) => ({ key: "u" + t.id, id: t.id, propia: true, tipo: t.tipo, nombre: t.nombre, crear: () => ({ ...JSON.parse(JSON.stringify(t.doc)), tipo: t.tipo }) })),
   ];
-  const tiposTpl = () => [...new Set([...TIPOS, ...leerTpl().map((t) => t.tipo)])];
+  const tiposTpl = () => { const t = [...TIPOS]; t.splice(1, 0, KIT.tipo); return [...new Set([...t, ...leerTpl().map((x) => x.tipo)])]; };
   const thumbTpl = (t) => {
     if (!thumbs.has(t.key)) { try { thumbs.set(t.key, docThumb(t.crear())); } catch (e) { thumbs.set(t.key, ""); } }
     return thumbs.get(t.key);
@@ -182,11 +183,14 @@
     const card = (t) => `<div class="item fav"><button class="usar" data-k="${t.key}">${thumbTpl(t)}<span>${esc(t.nombre)}</span></button>${t.propia ? `<button class="quitar" data-id="${t.id}" title="Borrar plantilla">×</button>` : ""}</div>`;
     box.innerHTML = `<div class="acordeon">${tipos.map((tipo) => {
         const ts = lista.filter((t) => t.tipo === tipo);
-        if (!ts.length) return "";
+        const kit = tipo === KIT.tipo && !KIT.listo();
+        if (!ts.length && !kit) return "";
         const ab = tipo === abiertoTpl;
+        if (ab && kit) KIT.cargar().then(() => panelAgregar("plantillas"), () => toast("No se pudo cargar el kit"));
         return `<section class="cat${ab ? " abierta" : ""}">
-          <button class="cat-fila" data-t="${esc(tipo)}" aria-expanded="${ab}">${iconoTipo(tipo)}<b>${esc(tipo)}</b><small>${ts.length}</small>${chevron}</button>
-          ${ab ? `<div class="cat-cuerpo"><div class="grilla">${ts.map(card).join("")}</div><button class="link" data-exp="${esc(tipo)}">Exportar ${esc(tipo.toLowerCase())}</button></div>` : ""}
+          <button class="cat-fila" data-t="${esc(tipo)}" aria-expanded="${ab}">${iconoTipo(tipo)}<b>${esc(tipo)}</b><small>${kit ? KIT.total : ts.length}</small>${chevron}</button>
+          ${ab && kit ? `<div class="cat-cuerpo"><p class="vacio">Cargando el kit…</p></div>` : ""}
+          ${ab && !kit ? `<div class="cat-cuerpo"><div class="grilla">${ts.map(card).join("")}</div><button class="link" data-exp="${esc(tipo)}">Exportar ${esc(tipo.toLowerCase())}</button></div>` : ""}
         </section>`;
       }).join("")}</div>
       <div class="acciones-tpl">
@@ -520,6 +524,23 @@
     borde: '<rect x="7" y="7" width="10" height="10" rx="2"/><rect x="3.5" y="3.5" width="17" height="17" rx="4" opacity=".5"/>',
     fav: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
     borrar: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>',
+    unir: '<circle cx="9" cy="12" r="5.5" fill="currentColor" fill-opacity=".25"/><circle cx="15" cy="12" r="5.5" fill="currentColor" fill-opacity=".25"/><path d="M12 7.3a5.5 5.5 0 1 0 0 9.4 5.5 5.5 0 1 0 0-9.4z"/>',
+    restar: '<path d="M12 7.3A5.5 5.5 0 1 0 12 16.7a5.5 5.5 0 0 1 0-9.4z" fill="currentColor" fill-opacity=".3"/><circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" stroke-dasharray="2 2"/>',
+    intersectar: '<path d="M12 7.3a5.5 5.5 0 0 1 0 9.4 5.5 5.5 0 0 1 0-9.4z" fill="currentColor" fill-opacity=".45"/><circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
+    "al-izq": '<path d="M4 3v18"/><rect x="7" y="6" width="12" height="4" rx="1"/><rect x="7" y="14" width="7" height="4" rx="1"/>',
+    "al-ch": '<path d="M12 3v18"/><rect x="5" y="6" width="14" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/>',
+    "al-der": '<path d="M20 3v18"/><rect x="5" y="6" width="12" height="4" rx="1"/><rect x="10" y="14" width="7" height="4" rx="1"/>',
+    "al-arr": '<path d="M3 4h18"/><rect x="6" y="7" width="4" height="12" rx="1"/><rect x="14" y="7" width="4" height="7" rx="1"/>',
+    "al-cv": '<path d="M3 12h18"/><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/>',
+    "al-aba": '<path d="M3 20h18"/><rect x="6" y="5" width="4" height="12" rx="1"/><rect x="14" y="10" width="4" height="7" rx="1"/>',
+    "dist-h": '<path d="M4 4v16M20 4v16"/><rect x="9.5" y="8" width="5" height="8" rx="1"/>',
+    "dist-v": '<path d="M4 4h16M4 20h16"/><rect x="8" y="9.5" width="8" height="5" rx="1"/>',
+    "esp-h": '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 6 4 18h5zM15 6l5 12h-5z"/>',
+    "esp-v": '<path d="M3 12h18" stroke-dasharray="2 2"/><path d="M6 9 18 4v5zM6 15l12 5v-5z"/>',
+    subir: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    bajar: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    ojo: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    "ojo-no": '<path d="M2.5 12s3.5-6.5 9.5-6.5c2 0 3.6.7 5 1.7M21.5 12s-3.5 6.5-9.5 6.5c-2 0-3.6-.7-5-1.7M4 20 20 4"/>',
   };
   const medida = (id, v, u, t, step) => `<label class="medida" title="${t}"><span class="sr">${t}</span><input id="${id}" type="number" step="${step}" min="0" value="${+(+v).toFixed(2)}"><i>${u}</i></label>`;
   function panelEditar() {
@@ -533,7 +554,7 @@
       return;
     }
     const el = els[0], uno = els.length === 1;
-    const capas = [...ed.doc.capas].reverse().map((c) => [c.id, `${c.nombre} · ${R.MATERIALS[c.material].label}`]);
+    const capas = [...ed.doc.capas].reverse().map((c) => [c.id, c.nombre]);
     const esGrupo = els.length > 1 && els.every((x) => x.grupo && x.grupo === el.grupo);
     const mezcla = (k) => els.some((x) => x[k] !== el[k]);
     const ico = (k, cls = "") => `<svg class="ico ${cls}" viewBox="0 0 24 24">${ICONOS[k]}</svg>`;
@@ -554,10 +575,30 @@
       const actual = !conBorde ? "sin" : el.cforma || "texto";
       h += `<div class="p-sec"><span class="p-tit">Contorno</span><div class="tiles seis">${CONTORNOS.map(([k, t]) => `<button data-cforma="${k}" class="${actual === k ? "on" : ""}" title="${t}">${ico("c-" + k)}<small>${t}</small></button>`).join("")}</div>`;
       if (conBorde) h += `<div class="p-fila">${medida("p-contorno", el.contorno, "mm", "Margen del contorno", 0.5)}<button id="p-argolla" class="toggle ${el.argolla || el.argolla === 0 ? "on" : ""}" title="Argolla: arrastrala en el dibujo para moverla">${ico("argolla")}<span>Argolla</span></button></div>`;
+      if (conBorde && (el.argolla || el.argolla === 0)) {
+        const ma = M.medArgolla(el);
+        h += `<div class="p-grid"><label class="mini"><span>Argolla Ø (mm)</span><input id="p-argd" type="number" step="0.5" min="4" value="${ma.d}"></label><label class="mini"><span>Agujero Ø (mm)</span><input id="p-argag" type="number" step="0.5" min="1" value="${ma.agujero}"></label></div>`;
+      }
       h += `</div>`;
     } else {
       h += `<div class="p-sec"><span class="p-tit">Borde alrededor</span><div class="p-fila">${medida("p-contorno", el.contorno || 0, "mm", "Borde alrededor", 0.5)}</div></div>`;
     }
+    // Encastre: medidas atadas al espesor del material
+    if (uno && (el.ajusta || el.par)) {
+      const ce = ed.doc.capas.find((x) => x.id === el.encaja) || M.capa(ed.doc, el.capa);
+      h += `<div class="p-sec"><span class="p-tit">Encastre</span><p class="p-nota">${el.laser === "calar" ? "Ranura" : "Pata"} de <b>${+(+ce.espesor).toFixed(2)} mm</b>: sigue el espesor de "${esc(ce.nombre)}"${el.par ? " y el ancho de la pata" : ""}.</p>
+        ${el.laser === "calar" ? `<div class="p-grid"><label class="mini"><span>Holgura (mm)</span><input id="p-holgura" type="number" step="0.05" min="0" value="${ed.doc.holgura ?? M.HOLGURA}"></label></div>` : ""}</div>`;
+    }
+    // Organizar: combinar, alinear, espejar
+    const ib = (op, k, t) => `<button class="ib" data-op="${op}" title="${t}" aria-label="${t}">${ico(k)}</button>`;
+    if (els.length > 1) {
+      h += `<div class="p-sec"><span class="p-tit">Combinar</span><div class="tiles tres">
+        <button data-comb="unir" title="Une todo en una sola forma">${ico("unir")}<small>Unir</small></button>
+        <button data-comb="restar" title="Lo de arriba recorta a lo de abajo">${ico("restar")}<small>Restar</small></button>
+        <button data-comb="intersectar" title="Queda solo lo que se pisa">${ico("intersectar")}<small>Cruce</small></button></div></div>`;
+      h += `<div class="p-sec"><span class="p-tit">Alinear</span><div class="fila-ib">${ib("izq", "al-izq", "A la izquierda")}${ib("ch", "al-ch", "Al centro")}${ib("der", "al-der", "A la derecha")}<i class="sep"></i>${ib("arr", "al-arr", "Arriba")}${ib("cv", "al-cv", "Al medio")}${ib("aba", "al-aba", "Abajo")}${els.length > 2 ? `<i class="sep"></i>${ib("dh", "dist-h", "Repartir a lo ancho")}${ib("dv", "dist-v", "Repartir a lo alto")}` : ""}</div></div>`;
+    }
+    h += `<div class="p-sec"><span class="p-tit">Espejar</span><div class="fila-ib">${ib("eh", "esp-h", "Espejar horizontal")}${ib("ev", "esp-v", "Espejar vertical")}</div></div>`;
     // Capa
     const capaOpts = [...(mezcla("capa") ? [["", "Varias"]] : []), ...capas, ["__nueva", "+ Capa nueva"]];
     const capaEl = !mezcla("capa") && M.capa(ed.doc, el.capa);
@@ -612,6 +653,18 @@
     });
     on("p-umbral", "change", async (e) => { el.p.umbral = +e.target.value; await vectorizar(el); ed.changed(); commitSoon(); });
     on("p-inv", "change", async (e) => { el.p.invertir = e.target.checked; await vectorizar(el); ed.changed(); commitSoon(); });
+    on("p-argd", "input", (e) => { const v = +e.target.value; if (v >= 4) { el.argD = v; ed.changed(); commitSoon(); } });
+    on("p-argag", "input", (e) => { const v = +e.target.value; if (v >= 1) { el.argAg = v; ed.changed(); commitSoon(); } });
+    on("p-holgura", "input", (e) => { const v = +e.target.value; if (v >= 0) { ed.doc.holgura = v; ed.changed(); commitSoon(); } });
+    $$("[data-comb]", box).forEach((b) => b.addEventListener("click", () => {
+      const sel = ed.selected(), n = M.combinar(ed.doc, sel, b.dataset.comb);
+      if (!n) return toast("No queda nada: las formas no se pisan");
+      const i = Math.min(...sel.map((x) => ed.doc.els.indexOf(x)));
+      ed.doc.els = ed.doc.els.filter((x) => !sel.includes(x));
+      ed.doc.els.splice(i, 0, n);
+      ed.select([n.id]); ed.changed({ commit: true });
+    }));
+    $$("[data-op]", box).forEach((b) => b.addEventListener("click", () => { organizar(b.dataset.op); }));
     on("a-agrupar", "click", () => { const g = M.uid("g"); for (const x of ed.selected()) x.grupo = g; ed.changed({ panels: true, commit: true }); });
     on("a-desagrupar", "click", () => { for (const x of ed.selected()) delete x.grupo; ed.changed({ panels: true, commit: true }); });
     on("a-dup", "click", duplicar);
@@ -623,6 +676,70 @@
       toast(`Borde agregado en "${M.capa(ed.doc, nuevos[0].capa).nombre}"`);
     });
   }
+  // Alinear, repartir y espejar la selección
+  function organizar(op) {
+    const sel = ed.selected();
+    if (op === "eh" || op === "ev") {
+      for (const el of sel) {
+        const n = M.espejar(el, op === "eh" ? "h" : "v");
+        if (n !== true) { const i = ed.doc.els.indexOf(el); ed.doc.els[i] = n; ed.sel = ed.sel.map((id) => (id === el.id ? n.id : id)); }
+      }
+      return ed.select(ed.sel), ed.changed({ commit: true });
+    }
+    const caja = (el) => G.bbox(M.geoDe(el));
+    const bs = sel.map((el) => [el, caja(el)]), T = G.bbox(bs.map(([, b]) => G.rect(b.x, b.y, b.w, b.h)));
+    if (op === "dh" || op === "dv") {
+      const h = op === "dh", L = [...bs].sort((a, b) => (h ? a[1].x - b[1].x : a[1].y - b[1].y));
+      const tot = L.reduce((s, [, b]) => s + (h ? b.w : b.h), 0), gap = ((h ? T.w : T.h) - tot) / (L.length - 1);
+      let pos = h ? T.x : T.y;
+      for (const [el, b] of L) { if (h) el.x += pos - b.x; else el.y += pos - b.y; pos += (h ? b.w : b.h) + gap; }
+    } else for (const [el, b] of bs) {
+      if (op === "izq") el.x += T.x - b.x;
+      if (op === "der") el.x += T.x + T.w - (b.x + b.w);
+      if (op === "ch") el.x += T.x + T.w / 2 - (b.x + b.w / 2);
+      if (op === "arr") el.y += T.y - b.y;
+      if (op === "aba") el.y += T.y + T.h - (b.y + b.h);
+      if (op === "cv") el.y += T.y + T.h / 2 - (b.y + b.h / 2);
+    }
+    ed.changed({ live: true, commit: true });
+  }
+
+  // ---------- Muestrario de materiales (se abre tocando el color de una capa) ----------
+  const ESPESORES = [1.5, 2, 3, 4, 5, 6];
+  const fondoMat = (k) => {
+    const m = R.MATERIALS[k];
+    if (m.grain) return `repeating-linear-gradient(100deg, ${m.fill} 0 5px, ${m.grain}55 5px 6px, ${m.fill} 6px 9px)`;
+    if (/dorado|plateado/.test(k)) return `linear-gradient(135deg, #fff8 0%, ${m.fill} 35%, ${m.edge} 70%, ${m.fill} 100%)`;
+    if (k === "acrilico") return `linear-gradient(135deg, #fff 0%, #d6eaf5 50%, #b9d4e4 100%)`;
+    return m.fill;
+  };
+  function muestrario(capa, ancla) {
+    cerrarMuestrario();
+    const grupos = {};
+    for (const [k, m] of Object.entries(R.MATERIALS)) (grupos[m.grupo] = grupos[m.grupo] || []).push([k, m]);
+    const pop = document.createElement("div");
+    pop.id = "muestrario";
+    const pinta = () => {
+      pop.innerHTML = `<div class="pop-cab"><b>${esc(capa.nombre)}</b><span>${esc(R.MATERIALS[capa.material].label)} · ${+capa.espesor} mm</span><button class="ib cerrar" aria-label="Cerrar">${'<svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>'}</button></div>
+        ${Object.entries(grupos).map(([g, ms]) => `<span class="p-tit">${g}</span><div class="mats">${ms.map(([k, m]) => `<button data-mat="${k}" class="${k === capa.material ? "on" : ""}" title="${esc(m.label)}"><i style="background:${fondoMat(k)}"></i><small>${esc(m.corto)}</small></button>`).join("")}</div>`).join("")}
+        <span class="p-tit">Espesor</span><div class="chips">${ESPESORES.map((e) => `<button data-esp="${e}" class="${+capa.espesor === e ? "on" : ""}">${String(e).replace(".", ",")}</button>`).join("")}<label class="medida" title="Otro espesor"><span class="sr">Otro espesor</span><input id="mu-esp" type="number" step="0.1" min="0.5" value="${+capa.espesor}"><i>mm</i></label></div>`;
+      $(".cerrar", pop).addEventListener("click", cerrarMuestrario);
+      $$("[data-mat]", pop).forEach((b) => b.addEventListener("click", () => { capa.material = b.dataset.mat; ed.changed({ panels: true, commit: true }); pinta(); }));
+      $$("[data-esp]", pop).forEach((b) => b.addEventListener("click", () => { capa.espesor = +b.dataset.esp; ed.changed({ panels: true, commit: true }); pinta(); }));
+      $("#mu-esp", pop).addEventListener("change", (e) => { const v = +e.target.value; if (v > 0) { capa.espesor = v; ed.changed({ panels: true, commit: true }); pinta(); } });
+    };
+    pinta();
+    document.body.appendChild(pop);
+    if (!matchMedia("(max-width: 900px)").matches && ancla) {
+      const r = ancla.getBoundingClientRect();
+      pop.style.right = innerWidth - r.left + 10 + "px";
+      pop.style.top = Math.max(60, Math.min(r.top - 20, innerHeight - pop.offsetHeight - 12)) + "px";
+    } else pop.classList.add("abajo");
+    setTimeout(() => document.addEventListener("pointerdown", fueraMuestrario), 0);
+  }
+  function fueraMuestrario(e) { if (!e.target.closest("#muestrario, .mat-btn")) cerrarMuestrario(); }
+  function cerrarMuestrario() { const p = $("#muestrario"); if (p) p.remove(); document.removeEventListener("pointerdown", fueraMuestrario); }
+
   // ---------- Plancha (acomodo para cortar) ----------
   let nestTimer = 0;
   function recalcular(ms = 200) {
@@ -723,18 +840,19 @@
     const box = $("#capas .contenido");
     const piezas = M.piezas(ed.doc);
     const filas = [...ed.doc.capas].map((c, i) => ({ c, i, pc: piezas[i] })).reverse();
+    const icono = (k) => `<svg class="ico" viewBox="0 0 24 24">${ICONOS[k]}</svg>`;
     box.innerHTML = `<ul class="capas">${filas.map(({ c, i, pc }) => {
       const m = R.MATERIALS[c.material];
-      const b = pc.cut.length ? G.bbox(pc.cut) : null;
-      return `<li class="${c.id === ed.capaActiva ? "on" : ""} ${c.visible ? "" : "oculta"}" data-id="${c.id}">
-        <i class="sw" style="background:${m.fill}"></i>
-        <div class="info"><input class="nom" value="${esc(c.nombre)}" title="Cambiar nombre" aria-label="Nombre de la capa"><small>${b ? `${b.w.toFixed(0)} × ${b.h.toFixed(0)} mm` : pc.sinForma ? "falta algo que cortar" : "vacía"}</small></div>
-        <select class="mat">${Object.entries(R.MATERIALS).map(([k, mm]) => `<option value="${k}" ${k === c.material ? "selected" : ""}>${esc(mm.label)}</option>`).join("")}</select>
+      const forma = pc.cut.length ? pc.cut : pc.engrave;
+      const b = forma.length ? G.bbox(forma) : null, pad = b ? Math.max(b.w, b.h) * 0.08 : 0;
+      const mini = b ? `<svg viewBox="${b.x - pad} ${b.y - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}"><path d="${G.toPathD(pc.cut, 1)}" fill="${m.fill}" stroke="${m.edge}" stroke-width="${Math.max(b.w, b.h) * 0.015}" fill-rule="evenodd"/>${pc.engrave.length ? `<path d="${G.toPathD(pc.engrave, 1)}" fill="${m.engrave}" fill-rule="evenodd"/>` : ""}</svg>` : "";
+      const nota = b ? "" : pc.sinForma ? " · falta algo que cortar" : " · vacía";
+      return `<li class="${c.id === ed.capaActiva ? "on" : ""} ${c.visible ? "" : "oculta"}" data-id="${c.id}" title="${b ? `${b.w.toFixed(0)} × ${b.h.toFixed(0)} mm` : ""}">
+        <button class="mat-btn" title="Material y espesor" aria-label="Material y espesor" style="--mat:${fondoMat(c.material)}">${mini}<i></i></button>
+        <div class="info"><input class="nom" value="${esc(c.nombre)}" title="Cambiar nombre" aria-label="Nombre de la capa"><small><i class="pt" style="background:${fondoMat(c.material)}"></i>${esc(m.grupo === "Madera" ? m.label.replace(/ \(.*\)/, "") : m.label)} · ${String(+c.espesor).replace(".", ",")} mm${nota}</small></div>
         <div class="btns">
-          <button class="ojo" title="${c.visible ? "Ocultar" : "Mostrar"}">${c.visible ? "◉" : "○"}</button>
-          <button class="sube" title="Subir" ${i === ed.doc.capas.length - 1 ? "disabled" : ""}>↑</button>
-          <button class="baja" title="Bajar" ${i === 0 ? "disabled" : ""}>↓</button>
-          <button class="quita" title="Borrar capa" ${ed.doc.capas.length === 1 ? "disabled" : ""}>×</button>
+          <button class="ib ojo" title="${c.visible ? "Ocultar" : "Mostrar"}" aria-label="${c.visible ? "Ocultar" : "Mostrar"}">${icono(c.visible ? "ojo" : "ojo-no")}</button>
+          <span class="mas"><button class="ib sube" title="Subir" aria-label="Subir" ${i === ed.doc.capas.length - 1 ? "disabled" : ""}>${icono("subir")}</button><button class="ib baja" title="Bajar" aria-label="Bajar" ${i === 0 ? "disabled" : ""}>${icono("bajar")}</button><button class="ib quita peligro" title="Borrar capa" aria-label="Borrar capa" ${ed.doc.capas.length === 1 ? "disabled" : ""}>${icono("borrar")}</button></span>
         </div></li>`;
     }).join("")}</ul>
     <div class="acciones"><button id="c-nueva">+ Capa</button><button id="c-unir" ${ed.doc.capas.length < 2 ? "disabled" : ""}>Todo en una capa</button></div>`;
@@ -743,7 +861,7 @@
       li.addEventListener("click", (e) => { if (e.target.closest("button,select,input")) return; ed.capaActiva = c.id; ed.select(ed.doc.els.filter((x) => x.capa === c.id).map((x) => x.id)); });
       $(".nom", li).addEventListener("focus", () => { ed.capaActiva = c.id; $$("li", box).forEach((x) => x.classList.toggle("on", x === li)); });
       $(".nom", li).addEventListener("change", (e) => { c.nombre = e.target.value || c.nombre; commitSoon(0); });
-      $(".mat", li).addEventListener("change", (e) => { c.material = e.target.value; ed.changed({ panels: true, commit: true }); });
+      $(".mat-btn", li).addEventListener("click", (e) => { ed.capaActiva = c.id; $$("li", box).forEach((x) => x.classList.toggle("on", x === li)); muestrario(c, e.currentTarget); });
       $(".ojo", li).addEventListener("click", () => { c.visible = !c.visible; ed.changed({ panels: true, commit: true }); });
       $(".sube", li).addEventListener("click", () => { ed.doc.capas.splice(i, 1); ed.doc.capas.splice(i + 1, 0, c); ed.changed({ panels: true, commit: true }); });
       $(".baja", li).addEventListener("click", () => { ed.doc.capas.splice(i, 1); ed.doc.capas.splice(i - 1, 0, c); ed.changed({ panels: true, commit: true }); });

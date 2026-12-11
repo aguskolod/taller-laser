@@ -8,10 +8,12 @@
   const grupo = (...els) => { const g = M.uid("g"); for (const e of els) e.grupo = g; return els; };
 
   // Pata de encastre + base con ranura (la base se corta aparte y el trofeo se encastra de pie)
-  const encastre = (c, cx, yPie, bx, by) => [
-    forma(c, "rect", cx, yPie + 2.5, 60, 6, { p: { radio: 0 } }),
-    ...grupo(forma(c, "rect", bx, by, 170, 70, { p: { radio: 3 } }), forma(c, "rect", bx, by + 10, 60.2, 3.1, { laser: "calar", p: { radio: 0 } })),
-  ];
+  // La pata mide de alto el espesor de la base y la ranura copia el ancho de la pata (+ holgura): si cambiás el material, encastra igual.
+  const encastre = (c, cx, yPie, bx, by) => {
+    const pata = forma(c, "rect", cx, yPie + 1.25, 60, 3.5, { ajusta: "espesor", encaja: c.id, solapa: 0.5, p: { radio: 0 } });
+    const ranura = forma(c, "rect", bx, by + 10, 60.15, 3.15, { laser: "calar", ajusta: "espesor", encaja: c.id, par: pata.id, p: { radio: 0 } });
+    return [pata, ...grupo(forma(c, "rect", bx, by, 170, 70, { p: { radio: 3 } }), ranura)];
+  };
   // Aro para colgar arriba de una medalla o llavero
   const argolla = (c, x, y, d = 12, agujero = 5) => [forma(c, "circulo", x, y, d, d), forma(c, "circulo", x, y, agujero, agujero, { laser: "calar" })];
 

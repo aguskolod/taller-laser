@@ -24,7 +24,7 @@
   });
 
   M.nuevaCapa = (doc, material = "madera", idx = doc.capas.length) => {
-    const c = { id: M.uid("c"), nombre: `Capa ${doc.capas.length + 1}`, material, espesor: 3, visible: true };
+    const c = { id: M.uid("c"), nombre: `Capa ${doc.capas.length + 1}`, material, espesor: (R.MATERIALS[material] || {}).espesor || 3, visible: true };
     doc.capas.splice(idx, 0, c);
     return c;
   };
@@ -119,6 +119,11 @@
   M.ARGOLLA = { d: 12, agujero: 5, solape: 3 };
   // el.argolla: "izq" | "arriba" | "der" o un ángulo en grados (0 = derecha, 90 = abajo), en el marco del elemento.
   // La argolla va donde ese rayo (desde el centro) sale del contorno: si el contorno crece, se corre con él.
+  // tamaño propio de cada argolla (el.argD = diámetro, el.argAg = agujero), o el de siempre
+  M.medArgolla = (el) => {
+    const d = Math.max(4, +el.argD || M.ARGOLLA.d);
+    return { d, agujero: Math.min(d - 2, Math.max(1, +el.argAg || M.ARGOLLA.agujero)) };
+  };
   M.anguloArgolla = (el) => ({ izq: 180, der: 0, arriba: 270, abajo: 90 })[el.argolla] ?? (+el.argolla || 0);
   M.argolla = (el, out) => {
     if (!el.argolla && el.argolla !== 0 || !(el.contorno > 0) || !out.length) return null;
@@ -133,7 +138,7 @@
       const u = ((ax - cx) * ey - (ay - cy) * ex) / den, v = ((ax - cx) * dy - (ay - cy) * dx) / den;
       if (u > best && v >= 0 && v <= 1) best = u;
     }
-    const { d, solape } = M.ARGOLLA, r = d / 2 - solape;
+    const { d } = M.medArgolla(el), r = d / 2 - Math.min(M.ARGOLLA.solape, d * 0.28);
     return { cx: cx + dx * (best + r), cy: cy + dy * (best + r), d };
   };
   // centro de la argolla en el mundo (para la manija del lienzo)
@@ -146,7 +151,7 @@
     if (!el.argolla && el.argolla !== 0 || !(el.contorno > 0)) return [];
     const c = M.contornoBase(el);
     const a = c && M.argolla(el, c);
-    return a ? M.toWorld(el, [G.circle(a.cx, a.cy, M.ARGOLLA.agujero / 2, 32)]) : [];
+    return a ? M.toWorld(el, [G.circle(a.cx, a.cy, M.medArgolla(el).agujero / 2, 32)]) : [];
   };
   // contorno local sin argolla (para ubicar el agujero)
   M.contornoBase = (el) => {
@@ -157,6 +162,31 @@
     if (!w.length) return null;
     const a = (-(el.rot || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
     return G.map(w, ([x, y]) => { const dx = x - el.x, dy = y - el.y; return [dx * c - dy * s, dx * s + dy * c]; });
+  };
+
+  // Piezas que dependen del espesor del material (encastres):
+  //   el.ajusta = "espesor" → su alto es el espesor de la capa el.encaja (+ holgura si es un agujero)
+  //   el.par = id → su ancho es el del otro elemento (+ holgura si es un agujero): pata y ranura siempre coinciden
+  M.HOLGURA = 0.15;
+  M.ajustar = (doc) => {
+    const hol = doc.holgura ?? M.HOLGURA;
+    for (const el of doc.els) {
+      const extra = el.laser === "calar" ? hol : 0;
+      if (el.ajusta === "espesor") {
+        const c = doc.capas.find((x) => x.id === el.encaja) || M.capa(doc, el.capa);
+        const h = Math.round(((+c.espesor || 3) + extra + (+el.solapa || 0)) * 100) / 100;
+        if (h !== el.h && el.laser !== "calar") {
+          // la pata crece hacia abajo: el borde de arriba (pegado al trofeo) queda quieto
+          const d = (h - el.h) / 2, a = ((el.rot || 0) * Math.PI) / 180;
+          el.x -= Math.sin(a) * d; el.y += Math.cos(a) * d;
+        }
+        el.h = h;
+      }
+      if (el.par) {
+        const o = doc.els.find((x) => x.id === el.par);
+        if (o) el.w = Math.round((o.w + extra) * 100) / 100;
+      }
+    }
   };
 
   // Geometría física de una capa: lo que se corta, se graba y se marca
@@ -178,9 +208,9 @@
   };
 
   // Piezas para exportar (una por capa)
-  M.piezas = (doc) => doc.capas.map((c, i) => {
+  M.piezas = (doc) => (M.ajustar(doc), doc.capas).map((c, i) => {
     const g = M.capaGeo(doc, c);
-    return { name: c.nombre, material: c.material, capa: c, idx: i, cut: g.cut, engrave: g.engrave, linea: g.linea, qty: 1, vacia: !g.cut.length && !g.engrave.length && !g.linea.length, sinForma: g.sinForma };
+    return { name: c.nombre, material: c.material, espesor: c.espesor, capa: c, idx: i, cut: g.cut, engrave: g.engrave, linea: g.linea, qty: 1, vacia: !g.cut.length && !g.engrave.length && !g.linea.length, sinForma: g.sinForma };
   });
 
   // ---------- Operaciones de capas ----------
@@ -211,6 +241,41 @@
     } else { copia.laser = "nada"; copia.contorno = (el.contorno || 0) + mm; }
     doc.els.splice(doc.els.indexOf(el), 0, copia);
     return copia;
+  };
+
+  // ---------- Combinar formas (unir, restar, intersectar) ----------
+  // Devuelve un elemento nuevo de trazo libre con el resultado, en la capa y con el láser del de más abajo.
+  M.geoDe = (el) => (el.laser === "nada" && el.contorno > 0 ? M.contorno(el) : [...M.world(el), ...(el.contorno > 0 ? M.contorno(el) : [])]);
+  M.combinar = (doc, els, op) => {
+    const orden = [...els].sort((a, b) => doc.els.indexOf(a) - doc.els.indexOf(b));
+    const base = orden[0], resto = orden.slice(1);
+    const A = G.union(M.geoDe(base)), B = G.union(resto.flatMap(M.geoDe));
+    let polys = op === "unir" ? G.union(A, B) : op === "restar" ? G.difference(A, B) : G.intersection(A, B);
+    polys = polys.filter((p) => Math.abs(G.area(p)) > 0.01);
+    if (!polys.length) return null;
+    return M.desdePolys(polys, { capa: base.capa, laser: base.laser === "nada" ? "cortar" : base.laser, nombre: "Forma combinada" });
+  };
+  // Elemento de trazo libre a partir de polígonos en el mundo
+  M.desdePolys = (polys, { capa, laser = "cortar", nombre = "Trazo", grupo } = {}) => {
+    const b = G.bbox(polys), w = Math.max(0.1, b.w), h = Math.max(0.1, b.h);
+    const norm = G.map(polys, ([x, y]) => [(x - b.x) / w, (y - b.y) / h]);
+    const el = { id: M.uid(), kind: "imagen", x: b.x + w / 2, y: b.y + h / 2, w, h, rot: 0, capa, laser, contorno: 0, p: { nombre, vector: true }, img: { id: M.uid("i"), polys: norm, ar: w / h } };
+    if (grupo) el.grupo = grupo;
+    return el;
+  };
+  // Espejar un elemento (horizontal o vertical) en su lugar
+  M.espejar = (el, eje) => {
+    if (el.kind === "imagen" && el.img) {
+      el.img = { ...el.img, id: M.uid("i"), polys: G.map(el.img.polys, ([u, v]) => (eje === "h" ? [1 - u, v] : [u, 1 - v])).map((p) => p.reverse()) };
+      return true;
+    }
+    // formas y textos: se convierten a trazo para poder espejarlos
+    const w = M.world(el);
+    const c = [el.x, el.y];
+    const polys = G.map(w, ([x, y]) => (eje === "h" ? [2 * c[0] - x, y] : [x, 2 * c[1] - y])).map((p) => p.reverse());
+    const n = M.desdePolys(polys, { capa: el.capa, laser: el.laser, nombre: el.kind === "texto" ? el.p.texto : SHAPES.FORMAS[el.forma] ? SHAPES.FORMAS[el.forma].nombre : "Trazo", grupo: el.grupo });
+    n.contorno = el.contorno; n.cforma = el.cforma;
+    return n;
   };
 
   // Caja (sin rotar) de todos los elementos
