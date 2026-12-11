@@ -119,7 +119,10 @@
         const f = e.target.files[0];
         if (!f) return;
         const src = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
+        e.target.value = "";
         const el = { id: M.uid(), kind: "imagen", x: 0, y: 0, w: 60, h: 60, rot: 0, capa: ed.capaActiva, laser: "grabar", contorno: 0, p: { umbral: 140, invertir: false, nombre: f.name } };
+        const ok = await ventanaRecorte(el, src, { nueva: true, nombreCapa: f.name.replace(/\.[^.]+$/, "") });
+        if (!ok) return;
         imgSrc.set(el.id, src);
         await vectorizar(el);
         agregar([el]);
@@ -270,15 +273,117 @@
   }
 
 
+  // ---------- Recortar imagen (antes de vectorizar) ----------
+  // Marca la parte de la imagen que se pasa a vector, con vista previa del resultado.
+  // Al agregar una imagen nueva también se elige la capa (o se crea una con nombre).
+  function ventanaRecorte(el, src, { nueva = false, nombreCapa = "" } = {}) {
+    return new Promise((resolve) => {
+      let rc = { ...(el.p.recorte || { x: 0, y: 0, w: 1, h: 1 }) };
+      let umbral = el.p.umbral, inv = el.p.invertir;
+      const capas = [...ed.doc.capas].reverse();
+      const m = document.createElement("div");
+      m.className = "modal";
+      m.innerHTML = `<div class="ventana recorte-v" role="dialog" aria-label="Recortar imagen">
+        <h3>Recortar imagen</h3>
+        <div class="recorte-cuerpo">
+          <div class="recorte-zona"><div class="recorte-img"><img src="${src}" alt="" draggable="false">
+            <div class="recorte-sombra"><div></div></div><div class="recorte-caja"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div></div>
+          <div class="recorte-lado">
+            <div class="recorte-vista"></div>
+            <label class="campo"><span>Blanco y negro</span><input id="r-umbral" type="range" min="20" max="235" value="${umbral}"></label>
+            <label class="campo check"><input id="r-inv" type="checkbox" ${inv ? "checked" : ""}><span>Invertir</span></label>
+            ${nueva ? `<label class="campo"><span>Capa</span><select id="r-capa"><option value="__nueva">Capa nueva</option>${capas.map((c) => `<option value="${c.id}">${esc(c.nombre)} · ${esc(R.MATERIALS[c.material].label)}</option>`).join("")}</select></label>
+            <label class="campo" id="r-nom-campo"><span>Nombre de la capa</span><input id="r-nom" value="${esc(nombreCapa || "Logo")}"></label>` : ""}
+          </div>
+        </div>
+        <div class="fila-btn"><button class="btn-linea" data-r="todo">Toda la imagen</button><span></span><button class="btn-linea" data-r="no">Cancelar</button><button class="btn-ok" data-r="si">${nueva ? "Agregar" : "Listo"}</button></div>
+      </div>`;
+      document.body.appendChild(m);
+      const zona = $(".recorte-img", m), caja = $(".recorte-caja", m), vista = $(".recorte-vista", m);
+      const sombra = $(".recorte-sombra div", m);
+      const pintar = () => [caja, sombra].forEach((n) => Object.assign(n.style, { left: rc.x * 100 + "%", top: rc.y * 100 + "%", width: rc.w * 100 + "%", height: rc.h * 100 + "%" }));
+      let tPrev = 0;
+      const previa = () => {
+        clearTimeout(tPrev);
+        tPrev = setTimeout(async () => {
+          const r = await TR.trace(src, { threshold: umbral, invert: inv, crop: { ...rc } });
+          vista.innerHTML = r.polys.length ? thumb(r.polys) : `<p>No queda nada para grabar: mové la barrita o invertí.</p>`;
+        }, 120);
+      };
+      pintar(); previa();
+      // arrastrar: esquina = cambia el tamaño, caja = mover, afuera = marcar de nuevo
+      const pos = (e) => { const b = zona.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), Math.min(1, Math.max(0, (e.clientY - b.top) / b.height))]; };
+      let drag = null;
+      zona.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        zona.setPointerCapture(e.pointerId);
+        const [x, y] = pos(e), h = e.target.dataset.h;
+        if (h) drag = { tipo: "esq", fx: h.includes("w") ? rc.x + rc.w : rc.x, fy: h.includes("n") ? rc.y + rc.h : rc.y };
+        else if (e.target === caja && (rc.w < 0.98 || rc.h < 0.98)) drag = { tipo: "mover", dx: x - rc.x, dy: y - rc.y };
+        else drag = { tipo: "esq", fx: x, fy: y };
+      });
+      zona.addEventListener("pointermove", (e) => {
+        if (!drag) return;
+        if (!e.buttons && e.pointerType === "mouse") { drag = null; previa(); return; }
+        const [x, y] = pos(e);
+        if (drag.tipo === "mover") {
+          rc.x = Math.min(1 - rc.w, Math.max(0, x - drag.dx)); rc.y = Math.min(1 - rc.h, Math.max(0, y - drag.dy));
+        } else {
+          rc = { x: Math.min(x, drag.fx), y: Math.min(y, drag.fy), w: Math.max(0.02, Math.abs(x - drag.fx)), h: Math.max(0.02, Math.abs(y - drag.fy)) };
+          rc.w = Math.min(rc.w, 1 - rc.x); rc.h = Math.min(rc.h, 1 - rc.y);
+        }
+        pintar(); previa();
+      });
+      const soltar = () => { if (drag) { drag = null; previa(); } };
+      zona.addEventListener("pointerup", soltar);
+      zona.addEventListener("pointercancel", soltar);
+      $("#r-umbral", m).addEventListener("input", (e) => { umbral = +e.target.value; previa(); });
+      $("#r-inv", m).addEventListener("change", (e) => { inv = e.target.checked; previa(); });
+      const capaSel = $("#r-capa", m);
+      if (capaSel) capaSel.addEventListener("change", () => { $("#r-nom-campo", m).hidden = capaSel.value !== "__nueva"; });
+      const cerrar = (ok) => {
+        document.removeEventListener("keydown", tecla);
+        m.remove();
+        if (ok) {
+          const entero = rc.x < 0.001 && rc.y < 0.001 && rc.w > 0.999 && rc.h > 0.999;
+          el.p.recorte = entero ? undefined : { x: +rc.x.toFixed(4), y: +rc.y.toFixed(4), w: +rc.w.toFixed(4), h: +rc.h.toFixed(4) };
+          el.p.umbral = umbral; el.p.invertir = inv;
+          if (capaSel) {
+            if (capaSel.value === "__nueva") {
+              const i = ed.doc.capas.findIndex((c) => c.id === ed.capaActiva);
+              const c = M.nuevaCapa(ed.doc, "madera", i + 1);
+              c.nombre = $("#r-nom", m).value.trim() || c.nombre;
+              el.capa = c.id;
+            } else el.capa = capaSel.value;
+            ed.capaActiva = el.capa;
+          }
+        }
+        resolve(ok);
+      };
+      const tecla = (e) => { if (e.key === "Escape") cerrar(false); else if (e.key === "Enter" && e.target.tagName !== "SELECT") cerrar(true); };
+      document.addEventListener("keydown", tecla);
+      let downFuera = false;
+      m.addEventListener("pointerdown", (e) => { downFuera = e.target === m; });
+      m.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-r]");
+        if (e.target === m) { if (downFuera) cerrar(false); return; }
+        if (!b) return;
+        if (b.dataset.r === "todo") { rc = { x: 0, y: 0, w: 1, h: 1 }; pintar(); previa(); }
+        else cerrar(b.dataset.r === "si");
+      });
+    });
+  }
+
   async function vectorizar(el) {
     const src = imgSrc.get(el.id);
     if (!src) return;
-    const r = await TR.trace(src, { threshold: el.p.umbral, invert: el.p.invertir });
+    const r = await TR.trace(src, { threshold: el.p.umbral, invert: el.p.invertir, crop: el.p.recorte || null });
     if (!r.polys.length) { el.img = { id: M.uid("i"), polys: [], ar: 1 }; return; }
     const b = G.bbox(r.polys);
     const polys = G.map(r.polys, ([x, y]) => [+((x - b.x) / b.w).toFixed(4), +((y - b.y) / b.h).toFixed(4)]);
     const ar = b.w / b.h;
     if (!el.img) { el.w = ar >= 1 ? 60 : 60 * ar; el.h = el.w / ar; }
+    else if (Math.abs(el.img.ar - ar) > 0.01) el.h = el.w / ar;
     el.img = { id: M.uid("i"), polys, ar };
   }
 
@@ -346,7 +451,7 @@
       h += `<div class="cuatro">${num("p-x", "X", el.x, 1)}${num("p-y", "Y", el.y, 1)}`;
       h += el.kind === "texto" ? num("p-rot", "Giro (°)", el.rot, 1) + "</div>" : `${num("p-w", "Ancho", el.w, 0.5)}${num("p-h", "Alto", el.h, 0.5)}</div>${num("p-rot", "Giro (°)", el.rot, 1)}`;
       if (el.kind === "forma") for (const q of SHAPES.FORMAS[el.forma].params || []) h += num("pp-" + q.k, q.l, el.p[q.k], q.step, `min="${q.min}" max="${q.max}" data-k="${q.k}" class="pp"`);
-      if (el.kind === "imagen" && imgSrc.has(el.id)) h += `<label class="campo"><span>Blanco y negro</span><input id="p-umbral" type="range" min="20" max="235" value="${el.p.umbral}"></label><label class="campo check"><input id="p-inv" type="checkbox" ${el.p.invertir ? "checked" : ""}><span>Invertir</span></label>`;
+      if (el.kind === "imagen" && imgSrc.has(el.id)) h += `<label class="campo"><span>Blanco y negro</span><input id="p-umbral" type="range" min="20" max="235" value="${el.p.umbral}"></label><label class="campo check"><input id="p-inv" type="checkbox" ${el.p.invertir ? "checked" : ""}><span>Invertir</span></label><button id="p-recortar" class="btn-linea">Recortar imagen</button>`;
     }
     h += `<div class="acciones">
       ${els.length > 1 && !(els.every((x) => x.grupo && x.grupo === el.grupo)) ? `<button id="a-agrupar">Agrupar</button>` : ""}
@@ -374,6 +479,10 @@
     });
     for (const k of ["x", "y", "w", "h", "rot"]) on("p-" + k, "input", (e) => { const v = parseFloat(e.target.value); if (!isNaN(v) && (k === "x" || k === "y" || k === "rot" || v > 0)) { el[k] = v; ed.changed(); commitSoon(); } });
     $$(".pp", box).forEach((n) => n.addEventListener("input", () => { const v = parseFloat(n.value); if (!isNaN(v)) { el.p[n.dataset.k] = v; ed.changed(); commitSoon(); } }));
+    on("p-recortar", "click", async () => {
+      if (!(await ventanaRecorte(el, imgSrc.get(el.id)))) return;
+      await vectorizar(el); ed.changed({ panels: true }); commitSoon(0);
+    });
     on("p-umbral", "change", async (e) => { el.p.umbral = +e.target.value; await vectorizar(el); ed.changed(); commitSoon(); });
     on("p-inv", "change", async (e) => { el.p.invertir = e.target.checked; await vectorizar(el); ed.changed(); commitSoon(); });
     on("a-agrupar", "click", () => { const g = M.uid("g"); for (const x of ed.selected()) x.grupo = g; ed.changed({ panels: true, commit: true }); });
@@ -492,7 +601,7 @@
       const b = pc.cut.length ? G.bbox(pc.cut) : null;
       return `<li class="${c.id === ed.capaActiva ? "on" : ""} ${c.visible ? "" : "oculta"}" data-id="${c.id}">
         <i class="sw" style="background:${m.fill}"></i>
-        <div class="info"><input class="nom" value="${esc(c.nombre)}"><small>${b ? `${b.w.toFixed(0)} × ${b.h.toFixed(0)} mm` : pc.sinForma ? "falta algo que cortar" : "vacía"}</small></div>
+        <div class="info"><input class="nom" value="${esc(c.nombre)}" title="Cambiar nombre" aria-label="Nombre de la capa"><small>${b ? `${b.w.toFixed(0)} × ${b.h.toFixed(0)} mm` : pc.sinForma ? "falta algo que cortar" : "vacía"}</small></div>
         <select class="mat">${Object.entries(R.MATERIALS).map(([k, mm]) => `<option value="${k}" ${k === c.material ? "selected" : ""}>${esc(mm.label)}</option>`).join("")}</select>
         <div class="btns">
           <button class="ojo" title="${c.visible ? "Ocultar" : "Mostrar"}">${c.visible ? "◉" : "○"}</button>
@@ -524,6 +633,8 @@
       const i = ed.doc.capas.findIndex((c) => c.id === ed.capaActiva);
       ed.capaActiva = M.nuevaCapa(ed.doc, "madera", i + 1).id;
       ed.changed({ panels: true, commit: true });
+      const inp = $(`#capas li[data-id="${ed.capaActiva}"] .nom`);
+      if (inp) { inp.focus(); inp.select(); }
     });
     $("#c-unir").addEventListener("click", () => {
       M.unirCapas(ed.doc);

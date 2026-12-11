@@ -13,18 +13,21 @@
     });
 
   /** Devuelve { polys, w, h } en píxeles (eje Y hacia abajo). */
-  TR.trace = async (src, { threshold = 128, invert = false, maxPx = 700, detail = 1 } = {}) => {
-    const key = [src.length, src.slice(-64), threshold, invert, maxPx, detail].join("|");
+  TR.trace = async (src, { threshold = 128, invert = false, maxPx = 700, detail = 1, crop = null } = {}) => {
+    const key = [src.length, src.slice(-64), threshold, invert, maxPx, detail, crop ? [crop.x, crop.y, crop.w, crop.h].join(",") : ""].join("|");
     if (cache.has(key)) return cache.get(key);
     const img = await TR.loadImage(src);
-    const iw = img.naturalWidth || img.width || 512, ih = img.naturalHeight || img.height || 512;
+    const IW = img.naturalWidth || img.width || 512, IH = img.naturalHeight || img.height || 512;
+    // recorte (0..1 sobre la imagen original): se vectoriza solo esa parte
+    const cr = crop ? { x: crop.x * IW, y: crop.y * IH, w: Math.max(1, crop.w * IW), h: Math.max(1, crop.h * IH) } : { x: 0, y: 0, w: IW, h: IH };
+    const iw = cr.w, ih = cr.h;
     const k = Math.min(1, maxPx / Math.max(iw, ih)) * (Math.max(iw, ih) < 300 ? 2 : 1);
     const w = Math.max(8, Math.round(iw * k)), h = Math.max(8, Math.round(ih * k));
     const c = document.createElement("canvas");
     c.width = w + 4; c.height = h + 4; // borde blanco: los contornos quedan siempre cerrados
     const ctx = c.getContext("2d");
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(img, 2, 2, w, h);
+    ctx.drawImage(img, cr.x, cr.y, cr.w, cr.h, 2, 2, w, h);
     const id = ctx.getImageData(0, 0, c.width, c.height);
     const px = id.data;
     for (let i = 0; i < px.length; i += 4) {
