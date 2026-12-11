@@ -643,9 +643,9 @@
       const p = PLANTILLAS.find((x) => x.nombre.toLowerCase() === k) || PLANTILLAS.find((x) => x.tipo.toLowerCase().startsWith(k));
       if (p) doc = { ...p.crear(), tipo: p.tipo };
     }
-    abiertoTpl = q.get("tipo") || doc.tipo || abiertoTpl;
     if (!doc) try { doc = JSON.parse(localStorage.getItem(KEY)); } catch { doc = null; }
-    if (!doc || !doc.capas) doc = PLANTILLAS[0].crear();
+    if (!doc || !doc.capas) doc = { ...PLANTILLAS[0].crear(), tipo: PLANTILLAS[0].tipo };
+    abiertoTpl = q.get("tipo") || doc.tipo || abiertoTpl;
     panelAgregar(q.get("panel") || "plantillas");
     cargar(doc, { ajustar: true });
     if (q.get("llenar")) ed.doc.plancha = { ...(ed.doc.plancha || {}), llenar: true };
