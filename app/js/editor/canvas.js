@@ -159,9 +159,15 @@
       const [p] = M.toWorld(el, [[[sx * el.w / 2, sy * el.h / 2]]]);
       node("rect", { x: p[0][0] - hs / 2, y: p[0][1] - hs / 2, width: hs, height: hs, rx: hs * 0.25, class: "handle", "data-h": `${sx},${sy}`, "stroke-width": 1.5 * k }, gOver);
     }
-    const [top] = M.toWorld(el, [[[0, -el.h / 2], [0, -el.h / 2 - 26 * k]]]);
+    // si la argolla está arriba, la manija de girar va abajo para no taparla
+    const ang = (el.argolla || el.argolla === 0) && el.contorno > 0 ? M.anguloArgolla(el) : null;
+    const lado = ang !== null && ang > 200 && ang < 340 ? 1 : -1;
+    const [top] = M.toWorld(el, [[[0, (lado * el.h) / 2], [0, (lado * el.h) / 2 + lado * 26 * k]]]);
     node("line", { x1: top[0][0], y1: top[0][1], x2: top[1][0], y2: top[1][1], class: "sel", "stroke-width": 1.5 * k }, gOver);
     node("circle", { cx: top[1][0], cy: top[1][1], r: hs * 0.6, class: "handle rot", "data-h": "rot", "stroke-width": 1.5 * k }, gOver);
+    // argolla: se arrastra alrededor del contorno
+    const ca = M.centroArgolla(el);
+    if (ca) node("circle", { cx: ca[0], cy: ca[1], r: hs * 0.75, class: "handle argolla", "data-h": "arg", "stroke-width": 1.5 * k }, gOver);
   }
   C.drawOverlay = drawOverlay;
 
@@ -185,7 +191,14 @@
         op = { kind: "gsize", anchor, bw: b.w, bh: b.h, start: els.map((e) => [e, e.x, e.y, e.w, e.h, e.p.alto, e.p.grosor]) };
       } else if (t.dataset.h) {
         const el = ed.selected()[0];
-        if (t.dataset.h === "rot") op = { kind: "rot", el };
+        if (t.dataset.h === "rot") {
+          const ang = (el.argolla || el.argolla === 0) && el.contorno > 0 ? M.anguloArgolla(el) : null;
+          op = { kind: "rot", el, off: ang !== null && ang > 200 && ang < 340 ? -90 : 90 };
+        }
+        else if (t.dataset.h === "arg") {
+          const base = M.contornoBase(el), b = base ? G.bbox(base) : { x: 0, y: 0, w: 0, h: 0 };
+          op = { kind: "arg", el, c: M.toWorld(el, [[[b.x + b.w / 2, b.y + b.h / 2]]])[0][0] };
+        }
         else {
           const [sx, sy] = t.dataset.h.split(",").map(Number);
           const [anchor] = M.toWorld(el, [[[-sx * el.w / 2, -sy * el.h / 2]]]);
@@ -239,9 +252,17 @@
           if (grosor != null) el.p.grosor = Math.max(0.3, Math.round(grosor * k * 10) / 10);
         }
         ed.changed({ live: true });
+      } else if (op.kind === "arg") {
+        const el = op.el;
+        let a = (Math.atan2(p[1] - op.c[1], p[0] - op.c[0]) * 180) / Math.PI - (el.rot || 0);
+        a = ((a % 360) + 360) % 360;
+        const s90 = Math.round(a / 90) * 90;
+        if (Math.abs(a - s90) < 7) a = s90 % 360; // se queda justo a un costado o arriba/abajo
+        el.argolla = Math.round(a);
+        ed.changed({ live: true });
       } else if (op.kind === "rot") {
         const el = op.el;
-        let a = (Math.atan2(p[1] - el.y, p[0] - el.x) * 180) / Math.PI + 90;
+        let a = (Math.atan2(p[1] - el.y, p[0] - el.x) * 180) / Math.PI + op.off;
         const s15 = Math.round(a / 15) * 15;
         if (Math.abs(a - s15) < 4) a = s15;
         el.rot = ((Math.round(a * 10) / 10) % 360 + 360) % 360;
@@ -268,7 +289,7 @@
       const was = op;
       op = null;
       ed.guias = null;
-      if (was.kind === "move" && was.moved || was.kind === "rot" || was.kind === "size" || was.kind === "gsize") ed.changed({ commit: true, panels: was.kind === "gsize" });
+      if (was.kind === "move" && was.moved || was.kind === "rot" || was.kind === "arg" || was.kind === "size" || was.kind === "gsize") ed.changed({ commit: true, panels: was.kind === "gsize" });
       else drawOverlay();
     };
     svg.addEventListener("pointerup", end);

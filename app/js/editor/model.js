@@ -117,15 +117,33 @@
 
   // Argolla pegada al contorno (izquierda, arriba o derecha): sigue al llavero si crece.
   M.ARGOLLA = { d: 12, agujero: 5, solape: 3 };
+  // el.argolla: "izq" | "arriba" | "der" o un ángulo en grados (0 = derecha, 90 = abajo), en el marco del elemento.
+  // La argolla va donde ese rayo (desde el centro) sale del contorno: si el contorno crece, se corre con él.
+  M.anguloArgolla = (el) => ({ izq: 180, der: 0, arriba: 270, abajo: 90 })[el.argolla] ?? (+el.argolla || 0);
   M.argolla = (el, out) => {
-    if (!el.argolla || !(el.contorno > 0) || !out.length) return null;
-    const b = G.bbox(out), { d, solape } = M.ARGOLLA, r = d / 2 - solape;
-    if (el.argolla === "arriba") return { cx: b.x + b.w / 2, cy: b.y - r, d };
-    if (el.argolla === "der") return { cx: b.x1 + r, cy: b.y + b.h / 2, d };
-    return { cx: b.x - r, cy: b.y + b.h / 2, d };
+    if (!el.argolla && el.argolla !== 0 || !(el.contorno > 0) || !out.length) return null;
+    const b = G.bbox(out), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    const t = (M.anguloArgolla(el) * Math.PI) / 180, dx = Math.cos(t), dy = Math.sin(t);
+    // el punto más lejano donde el rayo corta el contorno
+    let best = 0;
+    for (const poly of out) for (let i = 0; i < poly.length; i++) {
+      const [ax, ay] = poly[i], [bx, by] = poly[(i + 1) % poly.length];
+      const ex = bx - ax, ey = by - ay, den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-12) continue;
+      const u = ((ax - cx) * ey - (ay - cy) * ex) / den, v = ((ax - cx) * dy - (ay - cy) * dx) / den;
+      if (u > best && v >= 0 && v <= 1) best = u;
+    }
+    const { d, solape } = M.ARGOLLA, r = d / 2 - solape;
+    return { cx: cx + dx * (best + r), cy: cy + dy * (best + r), d };
+  };
+  // centro de la argolla en el mundo (para la manija del lienzo)
+  M.centroArgolla = (el) => {
+    const c = el.argolla || el.argolla === 0 ? M.contornoBase(el) : null;
+    const a = c && M.argolla(el, c);
+    return a ? M.toWorld(el, [[[a.cx, a.cy]]])[0][0] : null;
   };
   M.agujeroArgolla = (el) => {
-    if (!el.argolla || !(el.contorno > 0)) return [];
+    if (!el.argolla && el.argolla !== 0 || !(el.contorno > 0)) return [];
     const c = M.contornoBase(el);
     const a = c && M.argolla(el, c);
     return a ? M.toWorld(el, [G.circle(a.cx, a.cy, M.ARGOLLA.agujero / 2, 32)]) : [];

@@ -242,3 +242,50 @@ body[data-vista=plancha] #agregar, body[data-vista=plancha] #capas { display: no
   .vector-cuerpo .recorte-lado { grid-template-columns: 1fr; }
   .vector-cuerpo .recorte-vista { grid-row: auto; }
 }
+
+/* ---------- Panel de edición (íconos en vez de texto) ---------- */
+.p-cabeza { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.p-cabeza h3 { margin: 0; }
+.iconos { display: flex; gap: 2px; }
+.ib { width: 32px; height: 32px; display: grid; place-items: center; border: 0; background: transparent; border-radius: 8px; color: var(--ink); cursor: pointer; }
+.ib:hover { background: var(--soft); }
+.ib.peligro { color: #b42318; }
+.ib.peligro:hover { background: #fdecea; }
+.ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.p-texto { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font: inherit; font-size: 15px; resize: vertical; margin-bottom: 8px; }
+.p-fila { display: flex; gap: 8px; align-items: center; }
+.p-fila > select { flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.p-sec { border-top: 1px solid var(--line); padding: 12px 0 4px; margin-top: 12px; display: grid; gap: 8px; }
+.p-tit { font-size: 12px; color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; }
+.tiles button { display: grid; justify-items: center; gap: 3px; padding: 7px 2px 5px; border: 1px solid transparent; border-radius: 9px; background: var(--soft); color: var(--ink); cursor: pointer; }
+.tiles button:hover { border-color: var(--line); background: #fff; }
+.tiles button.on { background: #fff; border-color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
+.tiles small { font-size: 10.5px; color: var(--muted); line-height: 1; }
+.tiles button.on small { color: var(--ink); font-weight: 600; }
+.medida { position: relative; display: block; width: 96px; flex: none; }
+.medida input { width: 100%; box-sizing: border-box; padding: 7px 30px 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.medida i { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 12px; color: var(--muted); pointer-events: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.toggle { display: flex; align-items: center; gap: 6px; padding: 6px 10px 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); font-weight: 600; cursor: pointer; }
+.toggle.on { border-color: var(--ink); color: var(--ink); }
+.p-capa { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; padding-left: 10px; }
+.p-capa .sw { width: 14px; height: 14px; border-radius: 4px; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.p-capa select { flex: 1; min-width: 0; border: 0; background: transparent; padding: 8px 8px 8px 0; }
+.p-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.mini { display: grid; gap: 3px; min-width: 0; }
+.mini span { font-size: 11px; color: var(--muted); }
+.mini input { width: 100%; box-sizing: border-box; padding: 6px 7px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.p-pos summary { cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 6px; }
+.p-pos summary::-webkit-details-marker { display: none; }
+.p-pos summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); margin-left: auto; transition: transform 0.15s; }
+.p-pos[open] summary::after { transform: rotate(45deg); }
+.p-sec .campo.check { margin: 0; flex: 1; }
+.handle.argolla { fill: rgba(47, 111, 228, 0.14); cursor: grab; }
+.tiles.cinco { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.tiles.seis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+.tiles.seis button { padding: 7px 0 5px; }
+.tiles.seis small { font-size: 9.5px; letter-spacing: -0.01em; }
+.p-capa { overflow: hidden; }
+.p-capa select { width: 0; text-overflow: ellipsis; }
+@media (max-width: 900px) { .p-cabeza { padding-right: 46px; } }

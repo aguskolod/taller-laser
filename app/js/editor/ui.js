@@ -497,6 +497,31 @@
   const sel = (id, label, opts, val) =>
     `<label class="campo"><span>${label}</span><select id="${id}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === val ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
 
+  // ---------- Panel de edición ----------
+  let posAbierta = false;
+  const LASER_CORTO = { cortar: "Corte", grabar: "Grabado", marcar: "Línea", calar: "Agujero", nada: "Nada" };
+  const CONTORNOS = [["sin", "Sin"], ["texto", "Forma"], ["rect", "Recto"], ["redondeado", "Redondo"], ["capsula", "Cápsula"], ["ovalo", "Óvalo"]];
+  const ICONOS = {
+    "l-cortar": '<rect x="4" y="5" width="16" height="14" rx="2.5" stroke="#d92d20" stroke-dasharray="3 2"/>',
+    "l-grabar": '<rect x="4" y="5" width="16" height="14" rx="2.5" fill="currentColor" stroke="none"/>',
+    "l-marcar": '<path d="M3.5 15c3-7 5 3 8.5-2.5S17 15 20.5 9" stroke="#1d4ed8"/>',
+    "l-calar": '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5" opacity=".45"/><circle cx="12" cy="12" r="3.6" stroke="#d92d20"/>',
+    "l-nada": '<circle cx="12" cy="12" r="7.5"/><path d="M6.8 17.2 17.2 6.8"/>',
+    "c-sin": '<path d="M8 17 12 7l4 10M9.6 13.5h4.8"/>',
+    "c-texto": '<path d="M9 16.5 12 9l3 7.5M10.2 14h3.6"/><path d="M5 18.5c-2-3 0-6 1.5-7.5S8 5 12 5s5.5 4.5 6.5 6 3.5 4.5 1.5 7.5z" opacity=".55"/>',
+    "c-rect": '<rect x="3" y="7" width="18" height="10"/>',
+    "c-redondeado": '<rect x="3" y="7" width="18" height="10" rx="3"/>',
+    "c-capsula": '<rect x="3" y="7" width="18" height="10" rx="5"/>',
+    "c-ovalo": '<ellipse cx="12" cy="12" rx="9.5" ry="6"/>',
+    argolla: '<circle cx="6" cy="12" r="3.2"/><circle cx="6" cy="12" r="1" fill="currentColor"/><rect x="8.5" y="7" width="12.5" height="10" rx="2.5"/>',
+    agrupar: '<rect x="3.5" y="3.5" width="17" height="17" rx="2" stroke-dasharray="2.5 2"/><rect x="7" y="7" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/>',
+    desagrupar: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+    duplicar: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
+    borde: '<rect x="7" y="7" width="10" height="10" rx="2"/><rect x="3.5" y="3.5" width="17" height="17" rx="4" opacity=".5"/>',
+    fav: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
+    borrar: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>',
+  };
+  const medida = (id, v, u, t, step) => `<label class="medida" title="${t}"><span class="sr">${t}</span><input id="${id}" type="number" step="${step}" min="0" value="${+(+v).toFixed(2)}"><i>${u}</i></label>`;
   function panelEditar() {
     if (ed.vista === "plancha") return panelPlancha();
     const box = $("#editar .contenido");
@@ -510,32 +535,48 @@
     const el = els[0], uno = els.length === 1;
     const capas = [...ed.doc.capas].reverse().map((c) => [c.id, `${c.nombre} · ${R.MATERIALS[c.material].label}`]);
     const esGrupo = els.length > 1 && els.every((x) => x.grupo && x.grupo === el.grupo);
-    let h = `<h3>${uno ? titulo(el) : esGrupo ? `Grupo · ${els.length} elementos` : `${els.length} elementos`}</h3>`;
-    if (uno && el.kind === "texto") {
-      h += `<label class="campo"><span>Texto</span><textarea id="p-texto" rows="${Math.min(5, el.p.texto.split("\n").length + 1)}">${esc(el.p.texto)}</textarea></label>`;
-      h += `<div class="dos">${sel("p-fuente", "Fuente", T.names().map((n) => [n, n]), el.p.fuente)}${num("p-alto", "Alto de letra (mm)", el.p.alto, 0.5)}</div>`;
-    }
     const mezcla = (k) => els.some((x) => x[k] !== el[k]);
-    const laserOpts = mezcla("laser") ? [["", "Varios"], ...M.LASER] : M.LASER;
-    const capaOpts = [...(mezcla("capa") ? [["", "Varias"]] : []), ...capas, ["__nueva", "+ Capa nueva"]];
-    h += `<div class="dos">${sel("p-laser", "Láser", laserOpts, mezcla("laser") ? "" : el.laser)}${num("p-contorno", "Contorno (mm)", el.contorno || 0, 0.5, 'min="0"')}</div>`;
-    h += sel("p-capa", "Capa", capaOpts, mezcla("capa") ? "" : el.capa);
+    const ico = (k, cls = "") => `<svg class="ico ${cls}" viewBox="0 0 24 24">${ICONOS[k]}</svg>`;
+    const acc = (id, k, t, cls = "") => `<button id="${id}" class="ib ${cls}" title="${t}" aria-label="${t}">${ico(k)}</button>`;
+    let h = `<div class="p-cabeza"><h3>${uno ? titulo(el) : esGrupo ? `Grupo de ${els.length}` : `${els.length} elementos`}</h3><div class="iconos">
+      ${els.length > 1 && !esGrupo ? acc("a-agrupar", "agrupar", "Agrupar") : ""}
+      ${els.some((x) => x.grupo) ? acc("a-desagrupar", "desagrupar", "Desagrupar") : ""}
+      ${acc("a-dup", "duplicar", "Duplicar")}${acc("a-borde", "borde", "Borde en la capa de abajo")}${acc("a-fav", "fav", "Guardar en mis formas")}${acc("a-del", "borrar", "Borrar", "peligro")}</div></div>`;
+    if (uno && el.kind === "texto") {
+      h += `<textarea id="p-texto" class="p-texto" rows="${Math.min(5, el.p.texto.split("\n").length + 1)}" aria-label="Texto">${esc(el.p.texto)}</textarea>`;
+      h += `<div class="p-fila"><select id="p-fuente" aria-label="Fuente">${T.names().map((n) => `<option ${n === el.p.fuente ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>${medida("p-alto", el.p.alto, "mm", "Alto de letra", 0.5)}</div>`;
+    }
+    // Láser: botones con ícono
+    h += `<div class="p-sec"><span class="p-tit">Láser</span><div class="tiles cinco">${M.LASER.map(([k, t]) => `<button data-laser="${k}" class="${!mezcla("laser") && el.laser === k ? "on" : ""}" title="${esc(t)}">${ico("l-" + k)}<small>${LASER_CORTO[k]}</small></button>`).join("")}</div></div>`;
+    // Contorno
+    const conBorde = el.contorno > 0;
     if (uno && el.kind !== "forma") {
-      h += `<div class="dos">${sel("p-cforma", "Forma del contorno", [["texto", el.kind === "texto" ? "Sigue las letras" : "Sigue la forma"], ["rect", "Rectángulo"], ["redondeado", "Rectángulo redondeado"], ["capsula", "Cápsula"], ["ovalo", "Óvalo"]], el.cforma || "texto")}${sel("p-argolla", "Argolla", [["", "Sin argolla"], ["izq", "A la izquierda"], ["arriba", "Arriba"], ["der", "A la derecha"]], el.argolla || "")}</div>`;
+      const actual = !conBorde ? "sin" : el.cforma || "texto";
+      h += `<div class="p-sec"><span class="p-tit">Contorno</span><div class="tiles seis">${CONTORNOS.map(([k, t]) => `<button data-cforma="${k}" class="${actual === k ? "on" : ""}" title="${t}">${ico("c-" + k)}<small>${t}</small></button>`).join("")}</div>`;
+      if (conBorde) h += `<div class="p-fila">${medida("p-contorno", el.contorno, "mm", "Margen del contorno", 0.5)}<button id="p-argolla" class="toggle ${el.argolla || el.argolla === 0 ? "on" : ""}" title="Argolla: arrastrala en el dibujo para moverla">${ico("argolla")}<span>Argolla</span></button></div>`;
+      h += `</div>`;
+    } else {
+      h += `<div class="p-sec"><span class="p-tit">Borde alrededor</span><div class="p-fila">${medida("p-contorno", el.contorno || 0, "mm", "Borde alrededor", 0.5)}</div></div>`;
+    }
+    // Capa
+    const capaOpts = [...(mezcla("capa") ? [["", "Varias"]] : []), ...capas, ["__nueva", "+ Capa nueva"]];
+    const capaEl = !mezcla("capa") && M.capa(ed.doc, el.capa);
+    const mat = capaEl ? R.MATERIALS[capaEl.material] : null;
+    h += `<div class="p-sec"><span class="p-tit">Capa</span><div class="p-capa">${mat ? `<i class="sw" style="background:${mat.fill}"></i>` : ""}<select id="p-capa" aria-label="Capa">${capaOpts.map(([v, t]) => `<option value="${v}" ${v === (mezcla("capa") ? "" : el.capa) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div></div>`;
+    if (uno && el.kind === "forma" && (SHAPES.FORMAS[el.forma].params || []).length) {
+      h += `<div class="p-sec"><span class="p-tit">Forma</span><div class="p-grid">${SHAPES.FORMAS[el.forma].params.map((q) => `<label class="mini"><span>${esc(q.l)}</span><input id="pp-${q.k}" type="number" step="${q.step}" min="${q.min}" max="${q.max}" data-k="${q.k}" class="pp" value="${el.p[q.k]}"></label>`).join("")}</div></div>`;
+    }
+    if (uno && el.kind === "imagen" && imgSrc.has(el.id)) {
+      h += `<div class="p-sec"><span class="p-tit">Blanco y negro</span><input id="p-umbral" type="range" min="20" max="235" value="${el.p.umbral}" aria-label="Blanco y negro">
+        <div class="p-fila"><label class="campo check"><input id="p-inv" type="checkbox" ${el.p.invertir ? "checked" : ""}><span>Invertir</span></label><button id="p-recortar" class="btn-linea">Recortar</button></div></div>`;
     }
     if (uno) {
-      h += `<div class="cuatro">${num("p-x", "X", el.x, 1)}${num("p-y", "Y", el.y, 1)}`;
-      h += el.kind === "texto" ? num("p-rot", "Giro (°)", el.rot, 1) + "</div>" : `${num("p-w", "Ancho", el.w, 0.5)}${num("p-h", "Alto", el.h, 0.5)}</div>${num("p-rot", "Giro (°)", el.rot, 1)}`;
-      if (el.kind === "forma") for (const q of SHAPES.FORMAS[el.forma].params || []) h += num("pp-" + q.k, q.l, el.p[q.k], q.step, `min="${q.min}" max="${q.max}" data-k="${q.k}" class="pp"`);
-      if (el.kind === "imagen" && imgSrc.has(el.id)) h += `<label class="campo"><span>Blanco y negro</span><input id="p-umbral" type="range" min="20" max="235" value="${el.p.umbral}"></label><label class="campo check"><input id="p-inv" type="checkbox" ${el.p.invertir ? "checked" : ""}><span>Invertir</span></label><button id="p-recortar" class="btn-linea">Recortar imagen</button>`;
+      h += `<details class="p-sec p-pos" ${posAbierta ? "open" : ""}><summary>Posición y medidas</summary><div class="p-grid">
+        <label class="mini"><span>X</span><input id="p-x" type="number" step="1" value="${+el.x.toFixed(1)}"></label>
+        <label class="mini"><span>Y</span><input id="p-y" type="number" step="1" value="${+el.y.toFixed(1)}"></label>
+        ${el.kind === "texto" ? "" : `<label class="mini"><span>Ancho</span><input id="p-w" type="number" step="0.5" value="${+el.w.toFixed(1)}"></label><label class="mini"><span>Alto</span><input id="p-h" type="number" step="0.5" value="${+el.h.toFixed(1)}"></label>`}
+        <label class="mini"><span>Giro</span><input id="p-rot" type="number" step="1" value="${+(+el.rot || 0).toFixed(1)}"></label></div></details>`;
     }
-    h += `<div class="acciones">
-      ${els.length > 1 && !(els.every((x) => x.grupo && x.grupo === el.grupo)) ? `<button id="a-agrupar">Agrupar</button>` : ""}
-      ${els.some((x) => x.grupo) ? `<button id="a-desagrupar">Desagrupar</button>` : ""}
-      <button id="a-dup">Duplicar</button>
-      <button id="a-borde">Borde en la capa de abajo</button>
-      <button id="a-fav">Guardar en mis formas</button>
-      <button id="a-del" class="peligro">Borrar</button></div>`;
     box.innerHTML = h;
 
     const all = (f) => { for (const e of ed.selected()) f(e); ed.changed(); commitSoon(); };
@@ -543,10 +584,17 @@
     on("p-texto", "input", (e) => all((x) => { if (x.kind === "texto") x.p.texto = e.target.value; }));
     on("p-fuente", "change", (e) => all((x) => { if (x.kind === "texto") x.p.fuente = e.target.value; }));
     on("p-alto", "input", (e) => { const v = +e.target.value; if (v > 0) all((x) => { if (x.kind === "texto") x.p.alto = v; }); });
-    on("p-laser", "change", (e) => { if (e.target.value) all((x) => (x.laser = e.target.value)); });
+    box.querySelectorAll("[data-laser]").forEach((b) => b.addEventListener("click", () => { all((x) => (x.laser = b.dataset.laser)); box.querySelectorAll("[data-laser]").forEach((o) => o.classList.toggle("on", o === b)); }));
     const conContorno = () => { if (!(el.contorno > 0)) { el.contorno = 3; const n = $("#p-contorno"); if (n) n.value = 3; } };
-    on("p-cforma", "change", (e) => { el.cforma = e.target.value === "texto" ? undefined : e.target.value; if (el.cforma) conContorno(); ed.changed(); commitSoon(0); });
-    on("p-argolla", "change", (e) => { el.argolla = e.target.value || undefined; if (el.argolla) conContorno(); ed.changed(); commitSoon(0); });
+    box.querySelectorAll("[data-cforma]").forEach((b) => b.addEventListener("click", () => {
+      const v = b.dataset.cforma;
+      if (v === "sin") el.contorno = 0;
+      else { el.cforma = v === "texto" ? undefined : v; conContorno(); }
+      ed.changed({ panels: true }); commitSoon(0);
+    }));
+    on("p-argolla", "click", () => { el.argolla = el.argolla || el.argolla === 0 ? undefined : "izq"; ed.changed({ panels: true }); commitSoon(0); });
+    const det = box.querySelector(".p-pos");
+    if (det) det.addEventListener("toggle", () => { posAbierta = det.open; });
     on("p-contorno", "input", (e) => all((x) => (x.contorno = Math.max(0, +e.target.value || 0))));
     on("p-capa", "change", (e) => {
       let id = e.target.value;
