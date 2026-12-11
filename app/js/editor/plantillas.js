@@ -150,10 +150,8 @@
       tipo: "Llaveros", nombre: "Nombre",
       crear() {
         const c = capa("Llavero", "madera");
-        const t = texto(c, "Agus", 100, 80, 14, "Pacifico", { contorno: 3 });
-        M.local(t);
-        const ax = 100 - t.w / 2 - 6;
-        return doc("Llavero nombre", [c], grupo(t, ...argolla(c, ax, 80)));
+        const t = texto(c, "Agus", 100, 80, 14, "Pacifico", { contorno: 3, argolla: "izq" });
+        return doc("Llavero nombre", [c], [t]);
       },
     },
     {

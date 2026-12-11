@@ -99,9 +99,46 @@
       polys = G.union(polys, [G.rect(b.x + 0.5, -b.h / 2 + b.h * 0.3, Math.max(0, b.w - 1), b.h * 0.4)]);
       if (lines > 1) polys = G.union(polys, [G.rect(-b.w * 0.05, b.y, b.w * 0.1, b.h)]);
     }
-    let out = G.offset(M.outers(G.union(polys)), el.contorno, "round");
-    out = M.outers(out);
+    const m = el.contorno, f = el.cforma || "texto";
+    let out;
+    if (f === "texto") out = M.outers(G.offset(M.outers(G.union(polys)), m, "round"));
+    else {
+      // forma fija alrededor (crece sola si el texto crece)
+      const b = G.bbox(polys), x = b.x - m, y = b.y - m, w = b.w + 2 * m, h = b.h + 2 * m;
+      out = [f === "rect" ? G.rect(x, y, w, h)
+        : f === "redondeado" ? G.roundRect(x, y, w, h, Math.min(h / 2, Math.max(2, h * 0.22)))
+        : f === "capsula" ? G.roundRect(x, y, w, h, h / 2 - 0.01)
+        : G.ellipse(x + w / 2, y + h / 2, (w / 2) * 1.18, (h / 2) * 1.3, 0, 72)];
+    }
+    const a = M.argolla(el, out);
+    if (a) out = M.outers(G.union([...out, G.circle(a.cx, a.cy, a.d / 2, 48)]));
     return M.toWorld(el, out);
+  };
+
+  // Argolla pegada al contorno (izquierda, arriba o derecha): sigue al llavero si crece.
+  M.ARGOLLA = { d: 12, agujero: 5, solape: 3 };
+  M.argolla = (el, out) => {
+    if (!el.argolla || !(el.contorno > 0) || !out.length) return null;
+    const b = G.bbox(out), { d, solape } = M.ARGOLLA, r = d / 2 - solape;
+    if (el.argolla === "arriba") return { cx: b.x + b.w / 2, cy: b.y - r, d };
+    if (el.argolla === "der") return { cx: b.x1 + r, cy: b.y + b.h / 2, d };
+    return { cx: b.x - r, cy: b.y + b.h / 2, d };
+  };
+  M.agujeroArgolla = (el) => {
+    if (!el.argolla || !(el.contorno > 0)) return [];
+    const c = M.contornoBase(el);
+    const a = c && M.argolla(el, c);
+    return a ? M.toWorld(el, [G.circle(a.cx, a.cy, M.ARGOLLA.agujero / 2, 32)]) : [];
+  };
+  // contorno local sin argolla (para ubicar el agujero)
+  M.contornoBase = (el) => {
+    const arg = el.argolla;
+    el.argolla = "";
+    const w = M.contorno(el);
+    el.argolla = arg;
+    if (!w.length) return null;
+    const a = (-(el.rot || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    return G.map(w, ([x, y]) => { const dx = x - el.x, dy = y - el.y; return [dx * c - dy * s, dx * s + dy * c]; });
   };
 
   // Geometría física de una capa: lo que se corta, se graba y se marca
@@ -114,7 +151,7 @@
       else if (el.laser === "calar") holes.push(...w);
       else if (el.laser === "grabar") eng.push(...w);
       else if (el.laser === "marcar") lin.push(...w);
-      if (el.contorno > 0) cut.push(...M.contorno(el));
+      if (el.contorno > 0) { cut.push(...M.contorno(el)); holes.push(...M.agujeroArgolla(el)); }
     }
     let solid = cut.length ? G.union(cut) : [];
     if (solid.length && holes.length) solid = G.difference(solid, G.union(holes));

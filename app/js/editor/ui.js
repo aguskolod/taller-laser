@@ -520,6 +520,9 @@
     const capaOpts = [...(mezcla("capa") ? [["", "Varias"]] : []), ...capas, ["__nueva", "+ Capa nueva"]];
     h += `<div class="dos">${sel("p-laser", "Láser", laserOpts, mezcla("laser") ? "" : el.laser)}${num("p-contorno", "Contorno (mm)", el.contorno || 0, 0.5, 'min="0"')}</div>`;
     h += sel("p-capa", "Capa", capaOpts, mezcla("capa") ? "" : el.capa);
+    if (uno && el.kind !== "forma") {
+      h += `<div class="dos">${sel("p-cforma", "Forma del contorno", [["texto", el.kind === "texto" ? "Sigue las letras" : "Sigue la forma"], ["rect", "Rectángulo"], ["redondeado", "Rectángulo redondeado"], ["capsula", "Cápsula"], ["ovalo", "Óvalo"]], el.cforma || "texto")}${sel("p-argolla", "Argolla", [["", "Sin argolla"], ["izq", "A la izquierda"], ["arriba", "Arriba"], ["der", "A la derecha"]], el.argolla || "")}</div>`;
+    }
     if (uno) {
       h += `<div class="cuatro">${num("p-x", "X", el.x, 1)}${num("p-y", "Y", el.y, 1)}`;
       h += el.kind === "texto" ? num("p-rot", "Giro (°)", el.rot, 1) + "</div>" : `${num("p-w", "Ancho", el.w, 0.5)}${num("p-h", "Alto", el.h, 0.5)}</div>${num("p-rot", "Giro (°)", el.rot, 1)}`;
@@ -541,6 +544,9 @@
     on("p-fuente", "change", (e) => all((x) => { if (x.kind === "texto") x.p.fuente = e.target.value; }));
     on("p-alto", "input", (e) => { const v = +e.target.value; if (v > 0) all((x) => { if (x.kind === "texto") x.p.alto = v; }); });
     on("p-laser", "change", (e) => { if (e.target.value) all((x) => (x.laser = e.target.value)); });
+    const conContorno = () => { if (!(el.contorno > 0)) { el.contorno = 3; const n = $("#p-contorno"); if (n) n.value = 3; } };
+    on("p-cforma", "change", (e) => { el.cforma = e.target.value === "texto" ? undefined : e.target.value; if (el.cforma) conContorno(); ed.changed(); commitSoon(0); });
+    on("p-argolla", "change", (e) => { el.argolla = e.target.value || undefined; if (el.argolla) conContorno(); ed.changed(); commitSoon(0); });
     on("p-contorno", "input", (e) => all((x) => (x.contorno = Math.max(0, +e.target.value || 0))));
     on("p-capa", "change", (e) => {
       let id = e.target.value;
