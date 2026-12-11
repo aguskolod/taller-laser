@@ -114,10 +114,18 @@
       }).join("")}</div>`;
       $$(".item", box).forEach((b) => b.addEventListener("click", () => agregar([M.nuevoTexto("Texto", { capa: ed.capaActiva, p: { fuente: b.dataset.f, alto: 8 } })])));
     } else if (tab === "imagen") {
-      box.innerHTML = `<label class="subir"><input type="file" accept="image/*,.svg" hidden><b>Subir imagen o logo</b><span>PNG, JPG o SVG. Se pasa a vector acá.</span></label>`;
+      box.innerHTML = `<label class="subir"><input type="file" accept="image/*,.svg,.dxf" hidden><b>Subir imagen o vector</b><span>PNG o JPG se pasan a vector acá. SVG o DXF (de Corel) entran tal cual.</span></label>`;
       $("input", box).addEventListener("change", async (e) => {
         const f = e.target.files[0];
         if (!f) return;
+        if (VEC.esVector(f.name)) {
+          let r = null;
+          try { r = VEC.leer(f.name, await f.text()); } catch { r = null; }
+          const hay = r && Object.values(r.grupos).some((g) => g.length);
+          if (hay) { e.target.value = ""; return agregarVector(f.name, r); }
+          if (/\.dxf$/i.test(f.name)) { toast("No encontré formas cerradas en ese DXF"); e.target.value = ""; return; }
+          // SVG sin trazos (por ejemplo, una foto adentro): se vectoriza como imagen
+        }
         const src = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
         e.target.value = "";
         const el = { id: M.uid(), kind: "imagen", x: 0, y: 0, w: 60, h: 60, rot: 0, capa: ed.capaActiva, laser: "grabar", contorno: 0, p: { umbral: 140, invertir: false, nombre: f.name } };
@@ -272,6 +280,71 @@
     });
   }
 
+
+  // ---------- Vectores (SVG / DXF) ----------
+  // Entran con su tamaño real y un elemento por tipo de láser (agrupados para moverlos juntos).
+  const COLOR_LASER = { cortar: ["none", "#e00"], grabar: ["#22201d", "none"], marcar: ["none", "#0040ff"] };
+  async function agregarVector(nombre, r) {
+    const orden = ["grabar", "marcar", "cortar"].filter((k) => r.grupos[k].length);
+    const todo = orden.flatMap((k) => r.grupos[k]);
+    const B = G.bbox(todo);
+    const n = (k) => r.grupos[k].length;
+    const resumen = orden.map((k) => `${{ cortar: "Corte", grabar: "Grabado", marcar: "Marcado" }[k]}: ${n(k)} forma${n(k) > 1 ? "s" : ""}`);
+    const pad = Math.max(B.w, B.h) * 0.05;
+    const vista = `<svg class="thumb" viewBox="${B.x - pad} ${B.y - pad} ${B.w + 2 * pad} ${B.h + 2 * pad}">${orden.map((k) => `<path d="${G.toPathD(r.grupos[k])}" fill="${COLOR_LASER[k][0]}" fill-rule="evenodd" stroke="${COLOR_LASER[k][1]}" stroke-width="${Math.max(B.w, B.h) / 250}"/>`).join("")}</svg>`;
+    const capa = await ventanaCapa({ titulo: nombre, vista, dato: [`${B.w.toFixed(1)} × ${B.h.toFixed(1)} mm`, ...resumen.map((t, i) => [orden[i], t]), ...(r.abiertas ? [`${r.abiertas} línea${r.abiertas > 1 ? "s" : ""} abierta${r.abiertas > 1 ? "s" : ""} sin usar (no forman pieza)`] : [])], nombreCapa: nombre.replace(/\.[^.]+$/, "") });
+    if (!capa) return;
+    const grupo = orden.length > 1 ? M.uid("g") : undefined;
+    const els = orden.map((k) => {
+      const ps = r.grupos[k], b = G.bbox(ps);
+      const polys = G.map(ps, ([x, y]) => [+((x - b.x) / (b.w || 1)).toFixed(5), +((y - b.y) / (b.h || 1)).toFixed(5)]);
+      return { id: M.uid(), kind: "imagen", x: b.x + b.w / 2 - (B.x + B.w / 2), y: b.y + b.h / 2 - (B.y + B.h / 2), w: Math.max(0.1, b.w), h: Math.max(0.1, b.h), rot: 0, capa, laser: k, contorno: 0, grupo, p: { nombre, vector: true }, img: { id: M.uid("i"), polys, ar: b.w / (b.h || 1) } };
+    });
+    agregar(els);
+  }
+
+  // Ventana chica para elegir la capa (o crear una con nombre). Devuelve el id de la capa o null.
+  function ventanaCapa({ titulo, vista, dato, nombreCapa }) {
+    return new Promise((resolve) => {
+      const capas = [...ed.doc.capas].reverse();
+      const m = document.createElement("div");
+      m.className = "modal";
+      m.innerHTML = `<div class="ventana vector-v" role="dialog" aria-label="Agregar vector">
+        <h3>${esc(titulo)}</h3>
+        <div class="vector-cuerpo"><div class="recorte-vista">${vista}</div>
+          <div class="recorte-lado"><ul class="v-dato">${dato.map((d) => Array.isArray(d) ? `<li><i class="ley-${d[0]}"></i>${esc(d[1])}</li>` : `<li>${esc(d)}</li>`).join("")}</ul>
+            <label class="campo"><span>Capa</span><select id="v-capa"><option value="__nueva">Capa nueva</option>${capas.map((c) => `<option value="${c.id}">${esc(c.nombre)} · ${esc(R.MATERIALS[c.material].label)}</option>`).join("")}</select></label>
+            <label class="campo" id="v-nom-campo"><span>Nombre de la capa</span><input id="v-nom" value="${esc(nombreCapa)}"></label></div></div>
+        <div class="fila-btn"><span></span><button class="btn-linea" data-r="no">Cancelar</button><button class="btn-ok" data-r="si">Agregar</button></div></div>`;
+      document.body.appendChild(m);
+      const sel = $("#v-capa", m);
+      sel.addEventListener("change", () => { $("#v-nom-campo", m).hidden = sel.value !== "__nueva"; });
+      let downFuera = false;
+      const cerrar = (ok) => {
+        document.removeEventListener("keydown", tecla);
+        let id = null;
+        if (ok) {
+          if (sel.value === "__nueva") {
+            const i = ed.doc.capas.findIndex((c) => c.id === ed.capaActiva);
+            const c = M.nuevaCapa(ed.doc, "madera", i + 1);
+            c.nombre = $("#v-nom", m).value.trim() || c.nombre;
+            id = c.id;
+          } else id = sel.value;
+          ed.capaActiva = id;
+        }
+        m.remove();
+        resolve(id);
+      };
+      const tecla = (e) => { if (e.key === "Escape") cerrar(false); else if (e.key === "Enter" && e.target.tagName !== "SELECT") cerrar(true); };
+      document.addEventListener("keydown", tecla);
+      m.addEventListener("pointerdown", (e) => { downFuera = e.target === m; });
+      m.addEventListener("click", (e) => {
+        if (e.target === m) { if (downFuera) cerrar(false); return; }
+        const b = e.target.closest("[data-r]");
+        if (b) cerrar(b.dataset.r === "si");
+      });
+    });
+  }
 
   // ---------- Recortar imagen (antes de vectorizar) ----------
   // Marca la parte de la imagen que se pasa a vector, con vista previa del resultado.
@@ -562,7 +635,7 @@
     else E.download(nombre + ".dxf", E.toDXF(lay), "application/dxf");
   }
 
-  const titulo = (el) => el.kind === "texto" ? "Texto" : el.kind === "imagen" ? "Imagen" : SHAPES.FORMAS[el.forma].nombre;
+  const titulo = (el) => el.kind === "texto" ? "Texto" : el.kind === "imagen" ? (el.p && el.p.vector ? "Vector" : "Imagen") : SHAPES.FORMAS[el.forma].nombre;
 
   // Actualiza los números mientras se arrastra (sin rehacer el panel)
   function syncInputs() {
