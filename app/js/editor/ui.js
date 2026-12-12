@@ -237,11 +237,11 @@
     }));
     $$(".quitar", box).forEach((b) => b.addEventListener("click", () => {
       const l = leerTpl(), t = l.find((x) => x.id === b.dataset.id);
-      if (!t || !confirm(`¿Borrar la plantilla “${t.nombre}”?`)) return;
+      if (!t) return;
       guardarTpl(l.filter((x) => x.id !== t.id));
       olvidarThumb(t.id);
       panelPlantillas(box);
-      toast("Plantilla borrada");
+      toast(`Borraste «${t.nombre}»`, "Deshacer", () => { guardarTpl(l); panelPlantillas(box); });
     }));
     // miniaturas de a una, sin trabar la pantalla
     const faltan = $$(".usar", box).filter((b) => !thumbs.has(b.dataset.k));
@@ -1124,7 +1124,7 @@ Mantené la forma, los colores y el diseño del trofeo original.`;
     const icono = (k) => `<svg class="ico" viewBox="0 0 24 24">${ICONOS[k]}</svg>`;
     const fila = ({ c, i, pc }, enGrupo) => {
       const m = R.MATERIALS[c.material];
-      const forma = pc.cut.length ? pc.cut : pc.engrave;
+      const forma = [...pc.cut, ...pc.engrave];
       const b = forma.length ? G.bbox(forma) : null, pad = b ? Math.max(b.w, b.h) * 0.08 : 0;
       const mini = b ? `<svg viewBox="${b.x - pad} ${b.y - pad} ${b.w + 2 * pad} ${b.h + 2 * pad}"><path d="${G.toPathD(pc.cut, 1)}" fill="${m.fill}" stroke="${m.edge}" stroke-width="${Math.max(b.w, b.h) * 0.015}" fill-rule="evenodd"/>${pc.engrave.length ? `<path d="${G.toPathD(pc.engrave, 1)}" fill="${m.engrave}" fill-rule="evenodd"/>` : ""}</svg>` : "";
       const nota = b ? "" : pc.sinForma ? " · falta algo que cortar" : " · vacía";
@@ -1183,6 +1183,12 @@ Mantené la forma, los colores y el diseño del trofeo original.`;
       $(".ojo", li).addEventListener("click", () => { c.visible = !c.visible; ed.changed({ panels: true, commit: true }); });
       // subir y bajar: si el vecino está en otro grupo, primero sale del suyo o entra al del vecino
       const mover = (dir) => {
+        if (multi && capasSel.has(c.id)) {
+          const cs = ed.doc.capas, idx = cs.map((x, k) => capasSel.has(x.id) ? k : -1).filter((k) => k >= 0);
+          if (dir > 0 ? idx[idx.length - 1] >= cs.length - 1 : idx[0] <= 0) return;
+          for (const k of dir > 0 ? idx.reverse() : idx) { const [x] = cs.splice(k, 1); cs.splice(k + dir, 0, x); }
+          return ed.changed({ panels: true, commit: true });
+        }
         const o = ed.doc.capas[i + dir];
         if (o && (o.grupo || null) === (c.grupo || null)) { ed.doc.capas.splice(i, 1); ed.doc.capas.splice(i + dir, 0, c); }
         else if (c.grupo) delete c.grupo;
@@ -1192,13 +1198,17 @@ Mantené la forma, los colores y el diseño del trofeo original.`;
       $(".sube", li).addEventListener("click", () => mover(1));
       $(".baja", li).addEventListener("click", () => mover(-1));
       $(".quita", li).addEventListener("click", () => {
-        const n = ed.doc.els.filter((x) => x.capa === c.id).length;
-        if (n && !confirm(`La capa "${c.nombre}" tiene ${n} elemento${n > 1 ? "s" : ""}. ¿Borrarla con todo?`)) return;
-        ed.doc.els = ed.doc.els.filter((x) => x.capa !== c.id);
-        ed.doc.capas.splice(i, 1);
-        for (const x of ed.doc.capas) { if (x.sigue === c.id) delete x.sigue; if (x.desatada === c.id) delete x.desatada; }
-        if (ed.capaActiva === c.id) ed.capaActiva = ed.doc.capas[Math.max(0, i - 1)].id;
+        let ids = multi && capasSel.has(c.id) ? new Set(capasSel) : new Set([c.id]);
+        if (ids.size >= ed.doc.capas.length) ids = new Set([c.id]);
+        const n = ed.doc.els.filter((x) => ids.has(x.capa)).length;
+        const nombres = ed.doc.capas.filter((x) => ids.has(x.id)).map((x) => x.nombre);
+        ed.doc.els = ed.doc.els.filter((x) => !ids.has(x.capa));
+        ed.doc.capas = ed.doc.capas.filter((x) => !ids.has(x.id));
+        for (const x of ed.doc.capas) { if (ids.has(x.sigue)) delete x.sigue; if (ids.has(x.desatada)) delete x.desatada; }
+        if (ids.has(ed.capaActiva)) ed.capaActiva = ed.doc.capas[Math.max(0, Math.min(i, ed.doc.capas.length) - 1)].id;
+        capasSel = new Set();
         ed.select([]); ed.changed({ commit: true });
+        if (n) toast(nombres.length > 1 ? `Borraste ${nombres.length} capas` : `Borraste «${nombres[0]}»`, "Deshacer", deshacer);
       });
     });
     $("#c-nueva").addEventListener("click", () => {
@@ -1276,10 +1286,11 @@ Mantené la forma, los colores y el diseño del trofeo original.`;
     $$(".barra-movil button").forEach((b) => b.classList.toggle("on", b.dataset.sheet === document.body.dataset.sheet));
   }
   let toastT = 0;
-  function toast(msg) {
+  function toast(msg, accion, fn) {
     const t = $("#toast");
     t.textContent = msg; t.hidden = false;
-    clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3200);
+    if (accion) { const b = document.createElement("button"); b.textContent = accion; b.addEventListener("click", () => { t.hidden = true; fn(); }); t.append(b); }
+    clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), accion ? 6000 : 3200);
   }
 
   // ---------- Inicio ----------
