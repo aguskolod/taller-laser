@@ -169,6 +169,12 @@
   //   el.par = id → su ancho es el del otro elemento (+ holgura si es un agujero): pata y ranura siempre coinciden
   M.HOLGURA = 0.15;
   M.ajustar = (doc) => {
+    // capa.sigue = id → mismo material y espesor que esa capa (la base sigue al fondo, salvo que la desates)
+    for (const c of doc.capas) if (c.sigue) {
+      const o = doc.capas.find((x) => x.id === c.sigue);
+      if (!o || o === c) delete c.sigue;
+      else { c.material = o.material; c.espesor = o.espesor; }
+    }
     const hol = doc.holgura ?? M.HOLGURA;
     for (const el of doc.els) {
       const extra = el.laser === "calar" ? hol : 0;
@@ -214,6 +220,29 @@
   });
 
   // ---------- Operaciones de capas ----------
+  // Grupos de capas: doc.grupos = [{ id, nombre, cerrado }], capa.grupo = id. Las capas de un grupo quedan juntas.
+  M.agruparCapas = (doc, ids, nombre) => {
+    const cs = doc.capas.filter((c) => ids.includes(c.id));
+    if (!cs.length) return null;
+    const g = { id: M.uid("gc"), nombre: nombre || `Grupo ${(doc.grupos || []).length + 1}` };
+    doc.grupos = [...(doc.grupos || []), g];
+    // juntarlas donde está la más alta
+    const top = Math.max(...cs.map((c) => doc.capas.indexOf(c)));
+    const resto = doc.capas.filter((c) => !cs.includes(c));
+    const pos = resto.filter((c) => doc.capas.indexOf(c) < top).length;
+    for (const c of cs) c.grupo = g.id;
+    resto.splice(pos, 0, ...cs);
+    doc.capas = resto;
+    M.limpiarGrupos(doc);
+    return g;
+  };
+  M.limpiarGrupos = (doc) => {
+    const usados = new Set(doc.capas.map((c) => c.grupo).filter(Boolean));
+    doc.grupos = (doc.grupos || []).filter((g) => usados.has(g.id));
+    for (const c of doc.capas) if (c.grupo && !doc.grupos.some((g) => g.id === c.grupo)) delete c.grupo;
+    if (!doc.grupos.length) delete doc.grupos;
+  };
+
   // Todo en una sola capa: lo que se cortaba en capas de arriba pasa a marcarse como línea
   M.unirCapas = (doc) => {
     const base = doc.capas[0];

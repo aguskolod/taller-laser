@@ -1,7 +1,7 @@
 // Kits de trofeos de terceros (vectores de CorelDRAW): cada color del dibujo pasa a ser una capa de material,
 // los textos quedan editables y se le agrega la base con encastre.
 (function () {
-  const KIT = { tipo: "Trofeos del kit", total: 24, archivo: "js/kits/trofeos1.js" };
+  const KIT = { tipo: "Trofeos", total: 24, archivo: "js/kits/trofeos1.js" };
   const S = 0.15; // mm por unidad del archivo (los trofeos quedan de ~20 cm de alto)
 
   // ---------- Carga diferida (el archivo pesa ~800 KB) ----------
@@ -70,17 +70,25 @@
   };
 
   // Pata + base con ranura, atadas al espesor (igual que en las plantillas propias)
-  KIT.encastre = (capa, cuerpo) => {
+  KIT.encastre = (capa, cuerpo, base = capa) => {
     const B = G.bbox(cuerpo);
     const span = G.spanAt(cuerpo, B.y + B.h - 1.5) || [B.x, B.x + B.w];
     const ancho = Math.max(20, Math.min(60, (span[1] - span[0]) * 0.8, B.w * 0.5));
     const cx = (span[0] + span[1]) / 2, yPie = B.y + B.h;
-    const pata = M.nuevaForma("rect", { capa: capa.id, x: cx, y: yPie + 1.25, w: ancho, h: 3.5, ajusta: "espesor", encaja: capa.id, solapa: 0.5, p: { radio: 0 } });
+    const pata = M.nuevaForma("rect", { capa: capa.id, x: cx, y: yPie + 1.25, w: ancho, h: 3.5, ajusta: "espesor", encaja: base.id, solapa: 0.5, p: { radio: 0 } });
     const bw = Math.max(ancho + 50, B.w * 1.15), bx = B.x + B.w + 25 + bw / 2, by = yPie - 35;
     const g = M.uid("g");
-    const base = M.nuevaForma("rect", { capa: capa.id, x: bx, y: by, w: bw, h: 70, grupo: g, p: { radio: 3 } });
-    const ranura = M.nuevaForma("rect", { capa: capa.id, x: bx, y: by + 10, w: ancho + 0.15, h: 3.15, laser: "calar", ajusta: "espesor", encaja: capa.id, par: pata.id, grupo: g, p: { radio: 0 } });
-    return { pata, base, ranura };
+    const pie = M.nuevaForma("rect", { capa: base.id, x: bx, y: by, w: bw, h: 70, grupo: g, p: { radio: 3 } });
+    const ranura = M.nuevaForma("rect", { capa: base.id, x: bx, y: by + 10, w: ancho + 0.15, h: 3.15, laser: "calar", ajusta: "espesor", encaja: capa.id, par: pata.id, grupo: g, p: { radio: 0 } });
+    return { pata, base: pie, ranura };
+  };
+
+  // Capa "Base" abajo de todo, atada al fondo (doc.capas[0] antes de llamarla)
+  KIT.capaBase = (doc) => {
+    const f = doc.capas[0];
+    const b = { id: M.uid("c"), nombre: "Base", material: f.material, espesor: f.espesor, visible: true, sigue: f.id };
+    doc.capas.unshift(b);
+    return b;
   };
 
   // Textos de ejemplo del kit ("LOGO" / "TORNEO") → texto editable; líneas apiladas se juntan en uno
@@ -114,7 +122,7 @@
     capasK.forEach((c, k) => {
       const m = R.MATERIALS[c.material];
       cont[c.material] = (cont[c.material] || 0) + 1;
-      const capa = { id: M.uid("c"), nombre: k === 0 ? "Fondo y base" : m.corto + (cont[c.material] > 1 ? ` ${cont[c.material]}` : ""), material: c.material, espesor: m.espesor || 3, visible: true };
+      const capa = { id: M.uid("c"), nombre: k === 0 ? "Fondo" : m.corto + (cont[c.material] > 1 ? ` ${cont[c.material]}` : ""), material: c.material, espesor: m.espesor || 3, visible: true };
       c.capa = capa;
       doc.capas.push(capa);
       // una pieza por parte suelta (así se pueden mover o borrar por separado)
@@ -129,8 +137,9 @@
       doc.els.push(el);
     }
     // base con encastre en la capa de abajo
-    const { pata, base, ranura } = KIT.encastre(doc.capas[0], capasK[0].union);
-    const cuerpo = doc.els.filter((e) => e.capa === doc.capas[0].id && e.kind === "imagen");
+    const capaBase = KIT.capaBase(doc);
+    const { pata, base, ranura } = KIT.encastre(doc.capas[1], capasK[0].union, capaBase);
+    const cuerpo = doc.els.filter((e) => e.capa === doc.capas[1].id && e.kind === "imagen");
     const g = M.uid("g");
     for (const e of cuerpo) e.grupo = g;
     pata.grupo = g;

@@ -336,3 +336,100 @@ body[data-vista=plancha] #agregar, body[data-vista=plancha] #capas { display: no
 .p-nota { margin: 0; font-size: 12.5px; color: var(--muted); }
 .p-nota b { color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .capas li.on:not(:hover) .mas { display: none; } }
+
+/* ---------- Proyecto (menú de la barra de arriba) ---------- */
+.proy { position: relative; }
+.b-proy { width: 36px; height: 36px; border: 0; background: transparent; border-radius: 9px; display: grid; place-items: center; }
+.b-proy:hover, .b-proy.on { background: var(--soft); }
+.b-proy svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.menu.izq { left: 0; right: auto; width: 270px; padding: 6px; }
+.menu .opt { display: flex; align-items: center; gap: 10px; }
+.menu .opt svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
+.menu .opt kbd { margin-left: auto; font: 11.5px system-ui; color: var(--muted); }
+.menu .mesa-f { display: flex; align-items: center; gap: 6px; padding: 6px; font-size: 13px; color: var(--muted); }
+.menu .mesa-f input { width: 64px; border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; }
+
+/* ---------- Nuevo proyecto ---------- */
+.nuevo-v { width: min(720px, 100%); }
+.nuevo-ops { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 10px; }
+.nuevo-ops button { display: grid; align-content: start; gap: 8px; text-align: left; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; min-height: 150px; }
+.nuevo-ops button:hover { border-color: var(--ink); }
+.nuevo-ops b { font-size: 15px; }
+.nuevo-ops span { font-size: 12.5px; color: var(--muted); }
+.nuevo-ops svg { width: 44px; height: 44px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.nuevo-ops .destacado { background: var(--ink); color: #fff; border-color: var(--ink); }
+.nuevo-ops .destacado span { color: #ffffffb0; }
+.nuevo-mesa { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.nuevo-mesa .campo { width: 120px; }
+.nuevo-mesa .campo.ancho { flex: 1; min-width: 180px; }
+@media (max-width: 720px) { .nuevo-ops { grid-template-columns: 1fr; } .nuevo-ops button { min-height: 0; grid-template-columns: 44px 1fr; } .nuevo-ops button svg { grid-row: 1 / 3; } }
+
+/* ---------- Imagen → diseño ---------- */
+.foto-v { width: min(980px, 100%); }
+.foto-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 14px; align-items: stretch; }
+.foto-orig, .foto-res { position: relative; border-radius: 12px; background: var(--soft); min-height: 300px; display: grid; place-items: center; overflow: hidden; }
+.foto-orig img { max-width: 100%; max-height: 52vh; object-fit: contain; }
+.foto-res .thumb { width: 100%; height: 52vh; max-height: 440px; padding: 10px; }
+.foto-res .cargando, .foto-res p { color: var(--muted); font-size: 13px; padding: 12px; text-align: center; }
+.foto-orig .subir { width: calc(100% - 24px); margin: 12px; padding: 40px 12px; }
+.foto-lado { display: grid; align-content: start; gap: 12px; }
+.foto-lado .capas-mini { display: grid; gap: 4px; font-size: 12.5px; }
+.foto-lado .capas-mini span { display: flex; align-items: center; gap: 7px; }
+.prompt-ia { border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 8px 10px; font-size: 12.5px; }
+.prompt-ia summary { cursor: pointer; font-weight: 600; }
+.prompt-ia textarea { width: 100%; height: 150px; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 12px; resize: vertical; background: var(--soft); }
+.prompt-ia .fila-btn { margin-top: 6px; }
+@media (max-width: 900px) { .foto-cuerpo { grid-template-columns: 1fr 1fr; } .foto-lado { grid-column: 1 / 3; } .foto-orig, .foto-res { min-height: 200px; } .foto-res .thumb { height: 34vh; } }
+
+/* ---------- Herramientas del lienzo (mover, pincel, borrador) ---------- */
+.herr { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 2px; background: #fff; border: 1px solid var(--line); border-radius: 11px; padding: 3px; box-shadow: 0 2px 8px #0000000d; }
+.herr button { width: 36px; height: 36px; border: 0; background: transparent; border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
+.herr button:hover { background: var(--soft); color: var(--ink); }
+.herr button.on { background: var(--ink); color: #fff; }
+.herr svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.herr .grosor { display: none; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 4px; }
+.herr.dibuja .grosor { display: flex; }
+.herr .grosor input { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 96px; }
+.herr .grosor output { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+body[data-vista=plancha] .herr { display: none; }
+body[data-herr=pincel] #stage, body[data-herr=borrador] #stage { cursor: crosshair; }
+body[data-herr=pincel] .hit, body[data-herr=borrador] .hit { cursor: crosshair; }
+.trazo-vivo { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.trazo-vivo.pincel { stroke: #2f6fe4; stroke-opacity: .45; }
+.trazo-vivo.borrador { stroke: #e0458b; stroke-opacity: .4; }
+@media (max-width: 900px) { .herr { top: 10px; left: 10px; } .herr .grosor input { height: 80px; } }
+
+/* ---------- Capas: grupos, selección de varias, material en el panel ---------- */
+.capas .mat-btn { cursor: inherit; }
+.capas .mat-btn:hover { border-color: var(--line); }
+.capas li.msel { background: #eef3fd; border-color: #b9cdf5; }
+.capas li.en-grupo { margin-left: 16px; }
+.capas li.g-cab { grid-template-columns: 22px 1fr auto; padding: 4px 6px 4px 4px; background: transparent; border-style: dashed; }
+.capas li.g-cab .chev-g { width: 22px; height: 22px; border: 0; background: transparent; display: grid; place-items: center; color: var(--muted); padding: 0; }
+.capas li.g-cab .chev-g svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; transition: transform .15s; transform: rotate(90deg); }
+.capas li.g-cab.cerrado .chev-g svg { transform: none; }
+.capas li.g-cab .nom { font-size: 13px; }
+.capas li.g-cab small { font-size: 11.5px; }
+.capas .acciones { flex-wrap: wrap; }
+.p-capa .mat-chip { display: flex; align-items: center; gap: 7px; flex: none; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 5px 9px 5px 6px; font-size: 12.5px; font-weight: 600; max-width: 55%; }
+.p-capa .mat-chip i { width: 18px; height: 18px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.p-capa .mat-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-capa .mat-chip:hover { border-color: var(--ink); }
+.donde { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+.donde button { border: 1px solid transparent; background: var(--soft); border-radius: 8px; padding: 6px 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.donde button.on { background: #fff; border-color: var(--ink); color: var(--ink); }
+.enlace { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: #fff; font-size: 12.5px; font-weight: 600; color: var(--muted); text-align: left; }
+.enlace.on { border-color: var(--ink); color: var(--ink); }
+.enlace svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.cat-cuerpo .cargando { color: var(--muted); font-size: 12.5px; margin: 8px 2px 0; }
+.item .thumb-vacia { width: 100%; height: 82px; border-radius: 8px; background: linear-gradient(90deg, var(--soft), #fff, var(--soft)); background-size: 200% 100%; animation: brillo 1.2s linear infinite; }
+@keyframes brillo { to { background-position: -200% 0; } }
+.subir.grande { padding: 22px 12px; background: var(--ink); color: #fff; border: 0; margin-bottom: 10px; }
+.subir.grande span { color: #ffffffb0; }
+.p-capa .mat-chip.ancho { max-width: none; flex: 1; }
+.ventana.chica { width: min(380px, 100%); }
+@media (max-width: 720px) { .top { gap: 4px; padding: 0 8px; } .nombre { flex: 1; width: auto; min-width: 0; padding: 6px 4px; } .vista { margin-left: 0; } .vista button { padding: 6px 9px; } .b-proy { width: 32px; flex: none; } .hist button { width: 28px; } .primario { padding: 8px 11px; } }
+@media (max-width: 430px) { .nombre { display: none; } .vista { margin-left: auto; } }
+.menu .nom-p { width: calc(100% - 8px); margin: 2px 4px 6px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font-weight: 650; }
+@media (min-width: 431px) { .menu .nom-p { display: none; } }
+@media (max-width: 560px) { .nuevo-mesa { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px; } .nuevo-mesa .campo { width: auto; min-width: 0; } .nuevo-mesa .campo.ancho { grid-column: 1 / -1; } .nuevo-mesa .campo input { width: 100%; box-sizing: border-box; } }

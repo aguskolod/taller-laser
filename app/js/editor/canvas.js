@@ -183,6 +183,13 @@
       const t = e.target;
       const p = toMM(e);
       if (ed.vista === "plancha") { op = { kind: "pan", c0: [e.clientX, e.clientY], vb0: { ...vb } }; return; }
+      // pincel y borrador: se dibuja un trazo y al soltar se suma o se resta
+      if ((ed.herramienta === "pincel" || ed.herramienta === "borrador") && e.button === 0) {
+        op = { kind: "trazo", pts: [p] };
+        trazoVivo(op.pts);
+        e.preventDefault();
+        return;
+      }
       if (t.dataset.h && t.dataset.h.startsWith("g:")) {
         const els = ed.selected();
         const [sx, sy] = t.dataset.h.slice(2).split(",").map(Number);
@@ -219,8 +226,13 @@
     });
     svg.addEventListener("pointermove", (e) => {
       if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [e.clientX, e.clientY]);
-      if (!op) return;
+      if (!op) { if (ed.herramienta === "pincel" || ed.herramienta === "borrador") trazoVivo([toMM(e)]); return; }
       const p = toMM(e);
+      if (op.kind === "trazo") {
+        const l = op.pts[op.pts.length - 1];
+        if (Math.hypot(p[0] - l[0], p[1] - l[1]) > Math.max(0.15, 1.5 / scale())) { op.pts.push(p); trazoVivo(op.pts); }
+        return;
+      }
       if (op.kind === "pinch" && pointers.size === 2) {
         const f = op.d0 / pdist();
         const cx = op.vb0.x + op.vb0.w / 2, cy = op.vb0.y + op.vb0.h / 2;
@@ -289,9 +301,11 @@
       const was = op;
       op = null;
       ed.guias = null;
+      if (was.kind === "trazo") { gOver.querySelectorAll(".trazo-vivo").forEach((n) => n.remove()); ed.aplicarTrazo(was.pts); return; }
       if (was.kind === "move" && was.moved || was.kind === "rot" || was.kind === "arg" || was.kind === "size" || was.kind === "gsize") ed.changed({ commit: true, panels: was.kind === "gsize" });
       else drawOverlay();
     };
+    svg.addEventListener("pointerleave", () => { if (!op) gOver.querySelectorAll(".trazo-vivo").forEach((n) => n.remove()); });
     svg.addEventListener("pointerup", end);
     svg.addEventListener("pointercancel", end);
     svg.addEventListener("wheel", (e) => {
@@ -304,6 +318,13 @@
       const id = e.target.dataset && e.target.dataset.id;
       if (id) ed.editarTexto(id); // doble clic: entra al elemento suelto aunque esté en un grupo
     });
+  }
+  // trazo en vivo (o el círculo del tamaño del pincel cuando solo se pasa por encima)
+  function trazoVivo(pts) {
+    gOver.querySelectorAll(".trazo-vivo").forEach((n) => n.remove());
+    const g = ed.grosor || 4, cls = `trazo-vivo ${ed.herramienta}`;
+    if (pts.length === 1) node("circle", { cx: pts[0][0], cy: pts[0][1], r: g / 2, class: cls, fill: "none", "stroke-width": 1.2 / scale() }, gOver).style.strokeOpacity = 0.9;
+    else node("path", { d: "M" + pts.map((q) => q.map((v) => v.toFixed(2)).join(" ")).join("L"), class: cls, "stroke-width": g }, gOver);
   }
   const pdist = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; };
   const round = (v, q = 0.1) => Math.round(v / q) * q;

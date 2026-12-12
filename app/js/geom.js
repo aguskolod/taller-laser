@@ -18,6 +18,15 @@
     return out.map(fromClip);
   };
 
+  // Línea abierta (trazo a mano) → polígono del ancho dado, con puntas redondas
+  G.trazo = (pts, ancho) => {
+    const co = new C.ClipperOffset(2, 0.02 * S);
+    co.AddPath(toClip(pts.length > 1 ? pts : [pts[0], [pts[0][0] + 0.01, pts[0][1]]]), C.JoinType.jtRound, C.EndType.etOpenRound);
+    const out = new C.Paths();
+    co.Execute(out, (ancho / 2) * S);
+    return out.map(fromClip);
+  };
+
   function boolOp(type, subj, clip = []) {
     const c = new C.Clipper();
     c.AddPaths(subj.map(toClip), C.PolyType.ptSubject, true);
